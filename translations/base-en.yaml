@@ -390,6 +390,7 @@ ingame:
         rotate: Rotate
         cancel: Cancel
         erase: Erase
+        direction: Placement direction
     # This is shown in the top left corner and displays useful keybindings in
     # every situation
     keybindingsOverlay:

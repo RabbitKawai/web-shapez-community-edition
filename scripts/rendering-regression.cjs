@@ -187,7 +187,7 @@ console.log("PASS: touch tap, drag threshold, pinch anchor, cancellation, erase 
 // release. Pinching, cancellation and selection changes never commit a placement.
 calls.length = 0;
 camera.touchDeleteMode = false;
-let selection = { id: "belt" };
+let selection = { id: "miner", getId: () => "miner" };
 let blocking = false;
 const committed = [];
 camera.root.hud = {
@@ -218,7 +218,7 @@ camera.onTouchEnd(event("touchend", [point(140, 100)], [point(100, 100)]));
 camera.onTouchEnd(event("touchend", [], [point(140, 100)]));
 assert.equal(committed.length, 1);
 camera.onTouchStart(event("touchstart", [point(100, 100)]));
-selection = { id: "miner" };
+selection = { id: "cutter", getId: () => "cutter" };
 camera.onTouchEnd(event("touchend", [], [point(100, 100)]));
 assert.equal(committed.length, 1);
 camera.onTouchStart(event("touchstart", [point(100, 100)]));
@@ -249,3 +249,38 @@ assert.equal(logic.commitTouchPlacement({ x: 4, y: 6 }), true);
 assert.deepEqual(placements, [{ x: 3, y: 5 }, { x: 4, y: 6 }]);
 assert.deepEqual(sounds, ["belt"]);
 console.log("PASS: touch placement uses existing game placement validation and sound");
+
+
+// Belt and erase gestures reuse the original interpolated drag path. Do not
+// modify the world on the first finger down, because it might become a pinch.
+blocking = false;
+calls.length = 0;
+selection = { getId: () => "belt" };
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+assert.equal(camera.touchContinuousMode, "belt");
+assert.deepEqual(calls, []);
+camera.onTouchMove(event("touchmove", [point(160, 100)]));
+assert.deepEqual(calls, ["down:left", "move:160,100"]);
+camera.onTouchMove(event("touchmove", [point(220, 100)]));
+assert.deepEqual(calls.slice(-1), ["move:220,100"]);
+camera.onTouchEnd(event("touchend", [], [point(240, 100)]));
+assert.deepEqual(calls.slice(-2), ["move:240,100", "stop"]);
+assert.equal(camera.touchContinuousMode, null);
+assert.equal(committed.length, 1);
+calls.length = 0;
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+camera.onTouchStart(event("touchstart", [point(100, 100), point(140, 100)]));
+camera.onTouchEnd(event("touchend", [point(140, 100)], [point(100, 100)]));
+camera.onTouchEnd(event("touchend", [], [point(140, 100)]));
+assert(calls.every(c => c === "cancel"));
+calls.length = 0;
+selection = null;
+camera.touchDeleteMode = true;
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+assert.equal(camera.touchContinuousMode, "erase");
+camera.onTouchMove(event("touchmove", [point(180, 110)]));
+assert.deepEqual(calls, ["down:right", "move:180,110"]);
+camera.onTouchEnd(event("touchend", [], [point(200, 110)]));
+assert.deepEqual(calls.slice(-2), ["move:200,110", "stop"]);
+camera.touchDeleteMode = false;
+console.log("PASS: belt and erase continuous drags, final tile and pinch safety");

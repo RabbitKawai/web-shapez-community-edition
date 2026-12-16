@@ -61,6 +61,7 @@ export class Camera extends BasicSerializableObject {
         this.touchGestureStarted = false;
         this.touchGestureBlocked = false;
         this.touchPlacementSelection = null;
+        this.touchContinuousMode = null;
         this.touchDeleteMode = false;
         this.lastInputWasTouch = false;
 
@@ -560,6 +561,9 @@ export class Camera extends BasicSerializableObject {
             this.touchPlacementSelection = !this.touchDeleteMode &&
                 !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()
                 ? this.getTouchPlacementSelection() : null;
+            this.touchContinuousMode = !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()
+                ? (this.touchDeleteMode ? "erase" : this.touchPlacementSelection?.getId?.() === "belt" ? "belt" : null)
+                : null;
         } else if (event.touches.length >= 2) {
             // Do not treat a pinch as a building placement or a selection completion.
             this.cancelTouchDrag();
@@ -575,6 +579,7 @@ export class Camera extends BasicSerializableObject {
     cancelTouchDrag() {
         this.pendingTouch = null;
         this.touchPlacementSelection = null;
+        this.touchContinuousMode = null;
         if (this.lastInputWasTouch) this.root.app.mousePosition = null;
         this.touchGestureStarted = false;
         this.currentlyMoving = false;
@@ -587,6 +592,23 @@ export class Camera extends BasicSerializableObject {
         this.touchGestureCanceled.dispatch();
     }
 
+    // Reuse the regular drag handlers so skipped tiles are filled/erased, automatic
+    // belt rotation is preserved, and the usual placement rules remain authoritative.
+    canContinueTouchEditing() {
+        if (this.root.hud?.hasBlockingOverlayOpen() || this.getIsMapOverlayActive()) return false;
+        return this.touchContinuousMode === "erase"
+            ? this.touchDeleteMode
+            : this.touchContinuousMode === "belt" &&
+                this.touchPlacementSelection === this.getTouchPlacementSelection();
+    }
+
+    startContinuousTouchEdit(pos) {
+        this.root.app.mousePosition = pos;
+        this.touchGestureStarted = true;
+        this.downPreHandler.dispatch(pos,
+            this.touchContinuousMode === "erase" ? enumMouseButton.right : enumMouseButton.left);
+    }
+
     onTouchMove(event) {
         if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
@@ -596,19 +618,24 @@ export class Camera extends BasicSerializableObject {
             const touch = event.touches[0];
             const pos = new Vector(touch.clientX, touch.clientY);
             this.root.app.mousePosition = pos;
-            // Building/blueprint placement is preview-only until touchend.
+            if (this.touchContinuousMode) {
+                if (!this.canContinueTouchEditing()) {
+                    this.cancelTouchDrag();
+                    this.touchGestureBlocked = true;
+                    return false;
+                }
+                if (this.pendingTouch && !this.touchGestureStarted && this.pendingTouch.distanceSquare(pos) >= 36) {
+                    this.startContinuousTouchEdit(this.pendingTouch);
+                }
+                this.root.app.mousePosition = pos;
+                if (this.touchGestureStarted) this.combinedSingleTouchMoveHandler(pos.x, pos.y);
+                return false;
+            }
+            // Other building/blueprint placement is preview-only until touchend.
             if (this.touchPlacementSelection) return false;
             if (this.pendingTouch && !this.touchGestureStarted && this.pendingTouch.distanceSquare(pos) >= 36) {
                 this.touchGestureStarted = true;
-                if (this.touchDeleteMode) {
-                    // Drag to pan even in erase mode. Only a tap deletes.
-                    this.currentlyMoving = true;
-                    this.lastMovingPosition = this.pendingTouch;
-                    this.lastMovingPositionLastTick = null;
-                    this.numTicksStandingStill = 0;
-                } else {
-                    this.combinedSingleTouchStartHandler(this.pendingTouch.x, this.pendingTouch.y);
-                }
+                this.combinedSingleTouchStartHandler(this.pendingTouch.x, this.pendingTouch.y);
             }
             if (this.touchGestureStarted) this.combinedSingleTouchMoveHandler(pos.x, pos.y);
         } else if (event.touches.length === 2 && this.currentlyPinching && this.lastPinchPositions) {
@@ -652,7 +679,14 @@ export class Camera extends BasicSerializableObject {
         if (this.pendingTouch) {
             const pos = new Vector(touch.clientX, touch.clientY);
             this.root.app.mousePosition = pos;
-            if (this.touchPlacementSelection) {
+            if (this.touchContinuousMode) {
+                if (this.canContinueTouchEditing()) {
+                    if (!this.touchGestureStarted) this.startContinuousTouchEdit(pos);
+                    else this.combinedSingleTouchMoveHandler(pos.x, pos.y);
+                } else {
+                    this.cancelTouchDrag();
+                }
+            } else if (this.touchPlacementSelection) {
                 if (this.touchPlacementSelection === this.getTouchPlacementSelection() &&
                     !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()) {
                     const placer = this.root.hud.parts.buildingPlacer;
@@ -673,6 +707,7 @@ export class Camera extends BasicSerializableObject {
         }
         this.pendingTouch = null;
         this.touchPlacementSelection = null;
+        this.touchContinuousMode = null;
         this.touchGestureStarted = false;
         this.touchGestureBlocked = false;
         this.root.app.mousePosition = null;

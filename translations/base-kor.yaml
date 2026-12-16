@@ -216,6 +216,7 @@ ingame:
         rotate: 회전
         cancel: 취소
         erase: 철거
+        direction: 설치 방향
     keybindingsOverlay:
         moveMap: 이동
         selectBuildings: 영역 선택

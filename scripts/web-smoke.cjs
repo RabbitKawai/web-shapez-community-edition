@@ -288,22 +288,32 @@ async function savedFiles(page) {
             assert(await mobilePage.locator("#ingame_Canvas").evaluate(c => c.width > 0 && c.height > 0));
             const controls = mobilePage.locator("#ingame_HUD_TouchControls");
             await controls.waitFor({ state: "visible", timeout });
-            assert.deepEqual(await controls.locator("button").evaluateAll(buttons => buttons.map(b => b.textContent)), ["Rotate", "Erase", "Cancel"]);
-            assert.equal(await controls.locator(".touch-menu").count(), 0);
+            assert.deepEqual(await controls.locator("button").evaluateAll(buttons => buttons.map(b => b.textContent)), ["Rotate", "Erase"]);
+            assert.equal(await controls.locator(".touch-menu, .touch-cancel").count(), 0);
             assert.equal(await controls.locator(".touch-rotate").evaluate(e => getComputedStyle(e).backgroundColor), "rgb(230, 232, 237)");
             const erase = controls.locator(".touch-erase");
-            // Check the actual stacking order and hit target. Do not force clicks.
+            // The HUD is physically inside the toolbar, above its selection row.
+            const toolbar = mobilePage.locator("#ingame_HUD_BuildingsToolbar");
+            await toolbar.waitFor({ state: "visible", timeout: 15000 });
+            assert.equal(await toolbar.locator("#ingame_HUD_TouchControls").count(), 1);
             assert(await controls.evaluate(el => {
-                const z = node => Number(getComputedStyle(node).zIndex);
-                const canvas = document.querySelector("#ingame_Canvas");
-                const dialog = document.querySelector("#ingame_HUD_SettingsMenu");
-                return z(el) > z(canvas) && (!dialog || z(el) < z(dialog));
+                const primary = el.parentElement.querySelector(".buildings.primary");
+                return el.getBoundingClientRect().bottom <= primary.getBoundingClientRect().top + 1;
             }));
-            await mobilePage.screenshot({ path: "web-test-results/mobile-controls-before-tap.png" });
+            const belt = toolbar.locator('[data-id="belt"].unlocked .icon');
+            await belt.tap({ timeout: 15000 });
+            const direction = controls.locator(".touch-direction");
+            const before = await direction.getAttribute("data-rotation");
+            assert.notEqual(before, "");
+            await controls.locator(".touch-rotate").tap({ timeout: 15000 });
+            await mobilePage.waitForFunction(previous => document.querySelector(".touch-direction").dataset.rotation !== previous, before, { timeout: 15000 });
+            assert.equal(Number(await direction.getAttribute("data-rotation")), (Number(before) + 90) % 360);
             await erase.tap({ timeout: 15000 });
             assert.equal(await erase.getAttribute("aria-pressed"), "true");
-            await controls.locator(".touch-cancel").tap({ timeout });
+            await erase.tap({ timeout: 15000 });
             assert.equal(await erase.getAttribute("aria-pressed"), "false");
+            console.log("PASS: touch toolbar row, rotation guide and erase toggle");
+            await mobilePage.screenshot({ path: "web-test-results/mobile-controls-before-tap.png" });
             // Dispatch a two-finger gesture to the actual game canvas, including a
             // cancelled sequence with no changed touches, without relying on UI hit tests.
             await mobilePage.locator("#ingame_Canvas").evaluate(canvas => {

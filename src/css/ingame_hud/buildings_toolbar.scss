@@ -211,3 +211,10 @@
         }
     }
 }
+
+// Touch controls occupy their own row immediately above both building rows.
+.ingame_buildingsToolbar:has(> #ingame_HUD_TouchControls:not([hidden])) {
+    grid-template-rows: auto auto auto;
+    > .buildings.primary { grid-row: 3; }
+    > .buildings.secondary { grid-row: 2; }
+}

@@ -56,12 +56,6 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
                     this.abortDragging();
                     this.root.camera.touchDeleteMode = !this.root.camera.touchDeleteMode;
                     this.syncTouchDeleteMode();
-                }],
-                ["cancel", T.ingame.touchControls.cancel, () => {
-                    this.abortPlacement();
-                    this.abortDragging();
-                    this.root.camera.touchDeleteMode = false;
-                    this.syncTouchDeleteMode();
                 }]
             ];
             for (const [id, label, action] of actions) {
@@ -73,6 +67,9 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
                 this.trackClicks(button, action, { consumeEvents: true });
                 if (id === "erase") this.touchEraseButton = button;
             }
+            this.touchDirectionGuide = makeDiv(this.touchControls, null, ["touch-direction"], "—");
+            this.touchDirectionGuide.setAttribute("aria-label", T.ingame.touchControls.direction);
+            this.touchDirectionGuide.title = T.ingame.touchControls.direction;
             this.syncTouchDeleteMode();
         }
     }
@@ -282,8 +279,24 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
     update() {
         super.update();
         if (this.touchControls) {
-            const hidden = this.root.hud.hasBlockingOverlayOpen();
+            // Place the controls inside the active toolbar's first grid row.
+            // Moving only when the edit layer changes avoids per-frame layout reads.
+            const toolbar = this.root.currentLayer === "wires"
+                ? this.root.hud.parts.wiresToolbar : this.root.hud.parts.buildingsToolbar;
+            if (toolbar?.element && this.touchControls.parentElement !== toolbar.element) {
+                toolbar.element.prepend(this.touchControls);
+            }
+            const hidden = !toolbar?.element || this.root.hud.hasBlockingOverlayOpen() ||
+                this.root.camera.getIsMapOverlayActive();
             if (this.touchControls.hidden !== hidden) this.touchControls.hidden = hidden;
+            const selected = this.currentMetaBuilding.get();
+            const rotation = ((this.currentBaseRotation % 360) + 360) % 360;
+            const direction = selected ? ["↑", "→", "↓", "←"][Math.round(rotation / 90) % 4] : "—";
+            const label = selected ? direction + " " + rotation + "°" : "—";
+            if (this.touchDirectionGuide.textContent !== label) {
+                this.touchDirectionGuide.textContent = label;
+                this.touchDirectionGuide.dataset.rotation = selected ? String(rotation) : "";
+            }
         }
     }
 
@@ -440,7 +453,10 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
 
         // HACK to draw the entity sprite
         const previewSprite = metaBuilding.getBlueprintSprite(rotationVariant, this.currentVariant.get());
-        staticComp.origin = worldPos.divideScalar(globalConfig.tileSize).subScalars(0.5, 0.5);
+        // Touch placement preview and committed building use exactly the same tile.
+        // Keep the original smooth cursor preview for mouse users.
+        staticComp.origin = this.root.camera.lastInputWasTouch
+            ? mouseTile : worldPos.divideScalar(globalConfig.tileSize).subScalars(0.5, 0.5);
         staticComp.drawSpriteOnBoundsClipped(parameters, previewSprite);
         staticComp.origin = mouseTile;
 

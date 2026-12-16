@@ -59,18 +59,14 @@
 
 
 #ingame_HUD_TouchControls {
-    position: fixed;
-    right: max(8px, env(safe-area-inset-right));
-    top: 50%;
-    transform: translateY(-50%);
+    grid-row: 1;
     display: flex;
-    flex-direction: column;
-    gap: 5px;
-    // Layer order is assigned centrally in main.scss, above normal HUD and below dialogs.
-    max-height: calc(100dvh - 16px);
-    overflow-y: auto;
-    pointer-events: auto;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    pointer-events: none;
     touch-action: manipulation;
+    max-width: 100%;
 
     &[hidden] { display: none; }
     button {
@@ -89,6 +85,25 @@
             color: #ddd;
         }
     }
+    .touch-direction {
+        min-width: max(64px, 5rem);
+        min-height: max(44px, 3rem);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        background: #e6e8ed;
+        color: #535963;
+        border: 1px solid rgba(80, 89, 104, 0.16);
+        border-radius: $globalBorderRadius;
+        font-size: max(14px, 1.4rem);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        @include DarkThemeOverride {
+            background: $darkModeControlsBackground;
+            color: #ddd;
+        }
+    }
     button[aria-pressed="true"] {
         outline: 2px solid #8b96a5;
         background-color: #c4cad3;
@@ -101,10 +116,3 @@
 }
 body.uiHidden #ingame_HUD_TouchControls { display: none; }
 
-// Leave room for the touch controls beside the building information and variants.
-body:has(> #ingame_HUD_TouchControls:not([hidden])) {
-    #ingame_HUD_PlacementHints,
-    #ingame_HUD_PlacerVariants {
-        right: calc(max(8px, env(safe-area-inset-right)) + max(80px, 6.5rem));
-    }
-}
