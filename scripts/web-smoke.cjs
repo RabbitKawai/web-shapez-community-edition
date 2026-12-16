@@ -93,6 +93,28 @@ async function savedFiles(page) {
         console.log("PASS: exported save imported");
         assert.deepEqual(errors, [], "Browser runtime errors");
         await page.screenshot({ path: "web-test-results/main-menu.png" });
+        for (const localeTest of [
+            { locale: "ko-KR", text: "시작", id: "kor" },
+            { locale: "cs-CZ", text: "Hrát", id: "cs" },
+            { locale: "es-ES", text: "Jugar", id: "es-419" },
+        ]) {
+            const localized = await browser.newContext({ locale: localeTest.locale, viewport: { width: 1280, height: 720 } });
+            try {
+                const localPage = await localized.newPage();
+                const localeErrors = [];
+                localPage.on("pageerror", error => localeErrors.push(String(error)));
+                await localPage.goto(url);
+                const play = localPage.locator(".playButton");
+                await play.waitFor({ state: "visible", timeout });
+                assert.equal((await play.innerText()).trim(), localeTest.text);
+                assert.equal(await localPage.locator("html").getAttribute("lang"), localeTest.id);
+                assert.deepEqual(localeErrors, []);
+                await localPage.screenshot({ path: "web-test-results/locale-" + localeTest.locale + ".png" });
+                console.log("PASS: locale " + localeTest.locale);
+            } finally {
+                await localized.close();
+            }
+        }
     } catch (error) {
         await page.screenshot({ path: "web-test-results/failure.png" }).catch(() => {});
         throw error;

@@ -88,7 +88,9 @@ export function autoDetectLanguageId() {
  */
 export async function loadTranslationData(code, region) {
     const locale = code + (region === "" ? "" : `-${region}`);
-    return (await import(`./built-temp/base-${locale}.json`)).default;
+    // Some legacy translation filenames differ from standard browser locale codes.
+    const filenameLocale = ({ ko: "kor", cs: "cz" })[locale] || locale;
+    return (await import(`./built-temp/base-${filenameLocale}.json`)).default;
 }
 
 export function matchDataRecursive(dest, src, addNewKeys = false) {
@@ -135,9 +137,13 @@ export async function updateApplicationLanguage(id) {
 
     if (id !== "en") {
         logger.log("Applying translations ...");
-        const translations = await loadTranslationData(data.code, data.region);
-
-        matchDataRecursive(T, translations);
+        try {
+            const translations = await loadTranslationData(data.code, data.region);
+            matchDataRecursive(T, translations);
+        } catch (error) {
+            // A missing locale must not prevent the application from booting.
+            logger.warn("Translation load failed; using available base translations:", id, error);
+        }
     }
 
     // Translation overrides are used by mods
