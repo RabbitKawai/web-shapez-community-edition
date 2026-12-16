@@ -1,5 +1,6 @@
 import { globalConfig, THIRDPARTY_URLS } from "../core/config";
 import { GameState } from "../core/game_state";
+import { isConstrainedWebDevice } from "../core/web_performance";
 import { DialogWithForm } from "../core/modal_dialog_elements";
 import { FormElementInput } from "../core/modal_dialog_forms";
 import {
@@ -37,9 +38,9 @@ export class MainMenuState extends GameState {
                 ${this.app.platformWrapper.getSupportsAppExit() ? '<button class="exitAppButton" aria-label="Exit App"></button>' : ""}
             </div>
 
-            <video autoplay muted loop class="fullscreenBackgroundVideo">
+            ${isConstrainedWebDevice() ? "" : `<video autoplay muted loop class="fullscreenBackgroundVideo">
                 <source src="res/bg_render.webm" type="video/webm">
-            </video>
+            </video>`}
 
             <div class="logo">
                 <img src="res/logo.png" alt="shapez.io Logo"

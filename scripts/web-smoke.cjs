@@ -150,6 +150,42 @@ async function savedFiles(page) {
         }
 
 
+        const lowSpec = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+        try {
+            await lowSpec.addInitScript(() => {
+                Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 });
+                Object.defineProperty(navigator, "deviceMemory", { get: () => 4 });
+            });
+            const lowPage = await lowSpec.newPage();
+            const lowErrors = [];
+            lowPage.on("pageerror", error => lowErrors.push(String(error)));
+            await lowPage.goto(url);
+            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
+            await gameStart(lowPage, ".playButton");
+            const dimensions = await lowPage.locator("#ingame_Canvas").evaluate(c => ({
+                w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight,
+                dpr: devicePixelRatio, scale: c.getContext("2d").getTransform().a
+            }));
+            assert.equal(dimensions.dpr, 2);
+            assert(dimensions.w * dimensions.h <= 1280 * 800);
+            assert(dimensions.w <= dimensions.cssW && dimensions.h <= dimensions.cssH);
+            assert(dimensions.w > 0 && dimensions.h > 0);
+            console.log("PASS: low-spec render budget " + JSON.stringify(dimensions));
+            await lowPage.setViewportSize({ width: 1600, height: 1000 });
+            await lowPage.waitForFunction(() => document.querySelector("#ingame_Canvas").clientWidth === 1600, null, { timeout });
+            assert(await lowPage.locator("#ingame_Canvas").evaluate(c => c.width * c.height <= 1280 * 800));
+            await lowPage.keyboard.press("Escape");
+            await lowPage.locator("#ingame_HUD_SettingsMenu.visible button.menu").click({ timeout });
+            await lowPage.locator(".continueButton").waitFor({ state: "visible", timeout });
+            await gameStart(lowPage, ".continueButton");
+            assert.deepEqual(lowErrors, []);
+            await lowPage.screenshot({ path: "web-test-results/low-spec.png" });
+            console.log("PASS: low-spec resize and save/resume");
+        } finally {
+            await lowSpec.close();
+        }
+
         for (const localeTest of [
             { locale: "ko-KR", text: "시작", id: "kor" },
             { locale: "cs-CZ", text: "Hrát", id: "cs" },

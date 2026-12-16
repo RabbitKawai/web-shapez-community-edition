@@ -83,6 +83,12 @@ export class BufferMaintainer {
         ++this.iterationIndex;
     }
 
+    dispose() {
+        this.cache.forEach(subCache => subCache.forEach(entry => freeCanvas(entry.canvas)));
+        this.cache.clear();
+        clearBufferBacklog();
+    }
+
     update() {
         const now = this.root.time.realtimeNow();
         if (now - this.lastIteration > bufferGcDurationSeconds) {

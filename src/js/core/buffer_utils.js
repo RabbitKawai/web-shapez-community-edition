@@ -1,5 +1,6 @@
 import { globalConfig } from "./config";
 import { Logger } from "./logging";
+import { isConstrainedWebDevice } from "./web_performance";
 import { fastArrayDelete } from "./utils";
 
 const logger = new Logger("buffer_utils");
@@ -64,14 +65,16 @@ export function getBufferStats() {
  * Clears the backlog buffers if they grew too much
  */
 export function clearBufferBacklog() {
-    freeCanvasBuckets.forEach(bucket => {
-        while (bucket.length > 500) {
-            const entry = bucket[bucket.length - 1];
+    // Bound total cached pixel memory, not merely the count in each size bucket.
+    const budget = (isConstrainedWebDevice() ? 16 : 64) * 1024 * 1024;
+    freeCanvasBuckets.forEach((bucket, key) => {
+        while (bucket.length > 64 || (bucket.length && stats.backlogVramUsage > budget)) {
+            const entry = bucket.pop();
             stats.backlogVramUsage -= getBufferVramUsageBytes(entry.canvas);
-            delete entry.canvas;
-            delete entry.context;
-            bucket.pop();
+            entry.canvas.width = 0;
+            entry.canvas.height = 0;
         }
+        if (!bucket.length) freeCanvasBuckets.delete(key);
     });
 }
 
