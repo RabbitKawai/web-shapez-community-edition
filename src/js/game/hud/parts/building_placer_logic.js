@@ -678,6 +678,17 @@ export class HUDBuildingPlacerLogic extends BaseHUDPart {
      * @param {Vector} pos
      * @param {enumMouseButton} button
      */
+    commitTouchPlacement(pos) {
+        this.abortDragging();
+        const building = this.currentMetaBuilding.get();
+        if (!building || this.root.hud.hasBlockingOverlayOpen() ||
+            this.root.camera.getIsMapOverlayActive()) return false;
+        const tile = this.root.camera.screenToWorld(pos).toTileSpace();
+        if (!this.tryPlaceCurrentBuildingAt(tile)) return false;
+        this.root.soundProxy.playUi(building.getPlacementSound());
+        return true;
+    }
+
     onMouseDown(pos, button) {
         if (this.root.camera.getIsMapOverlayActive()) {
             // We do not allow dragging if the overlay is active

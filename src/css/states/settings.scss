@@ -256,3 +256,31 @@
         }
     }
 }
+
+// On narrow or short screens, keep settings reachable even at large GUI scales.
+@media (max-width: 700px), (max-height: 500px) {
+    #state_SettingsState.gameState.textualState {
+        padding: 8px;
+        .headerBar { margin-bottom: 8px; }
+        .container .content {
+            display: flex;
+            flex-direction: column;
+            height: auto;
+            min-width: 0;
+            .sidebar {
+                min-width: 0;
+                max-width: 100%;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                button { height: auto !important; min-height: 2.5rem; white-space: normal; }
+                .other { grid-column: 1 / -1; }
+            }
+            .categoryContainer {
+                overflow: visible;
+                min-width: 0;
+                padding-right: 0;
+                .setting > .row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; }
+                .setting .value.enum { min-width: 0; }
+            }
+        }
+    }
+}

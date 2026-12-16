@@ -44,6 +44,10 @@ export const uiScales = [
         id: "huge",
         size: 1.1,
     },
+    { id: "scale_125", size: 1.25 },
+    { id: "scale_150", size: 1.5 },
+    { id: "scale_175", size: 1.75 },
+    { id: "scale_200", size: 2 },
 ];
 
 export const scrollWheelSensitivities = [
@@ -150,7 +154,7 @@ function initializeSettings() {
         new EnumSetting("uiScale", {
             options: uiScales.sort((a, b) => a.size - b.size),
             valueGetter: scale => scale.id,
-            textGetter: scale => T.settings.labels.uiScale.scales[scale.id],
+            textGetter: scale => Math.round(scale.size * 100) + "%",
             category: enumCategories.userInterface,
             restartRequired: false,
             changeCb:

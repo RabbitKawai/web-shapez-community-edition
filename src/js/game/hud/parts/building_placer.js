@@ -51,22 +51,17 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
             this.touchControls = makeDiv(parent, "ingame_HUD_TouchControls");
             const actions = [
                 ["rotate", T.ingame.touchControls.rotate, () => this.tryRotate()],
-                ["cancel", T.ingame.touchControls.cancel, () => {
-                    this.abortPlacement();
-                    this.abortDragging();
-                    this.root.camera.touchDeleteMode = false;
-                    this.syncTouchDeleteMode();
-                }],
                 ["erase", T.ingame.touchControls.erase, () => {
                     this.abortPlacement();
                     this.abortDragging();
                     this.root.camera.touchDeleteMode = !this.root.camera.touchDeleteMode;
                     this.syncTouchDeleteMode();
                 }],
-                ["menu", T.ingame.touchControls.menu, () => {
+                ["cancel", T.ingame.touchControls.cancel, () => {
+                    this.abortPlacement();
+                    this.abortDragging();
                     this.root.camera.touchDeleteMode = false;
                     this.syncTouchDeleteMode();
-                    this.root.hud.parts.settingsMenu.show();
                 }]
             ];
             for (const [id, label, action] of actions) {
@@ -308,8 +303,12 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
             return;
         }
 
+        // For touch, show the ordinary blue placement sprite only while a finger
+        // is positioning the selected building. Do not leave a stale cursor on release.
+        if (this.root.camera.lastInputWasTouch && !this.root.camera.touchPlacementSelection) return;
+
         // Draw direction lock
-        if (this.isDirectionLockActive) {
+        if (this.isDirectionLockActive && !this.root.camera.touchPlacementSelection) {
             this.drawDirectionLock(parameters);
         } else {
             this.drawRegularPlacement(parameters);

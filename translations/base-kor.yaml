@@ -216,7 +216,6 @@ ingame:
         rotate: 회전
         cancel: 취소
         erase: 철거
-        menu: 메뉴
     keybindingsOverlay:
         moveMap: 이동
         selectBuildings: 영역 선택
@@ -751,10 +750,9 @@ settings:
     buildDate: 제작 <at-date>
     labels:
         uiScale:
-            title: UI 크기
+            title: GUI 크기
             description:
-                사용자 인터페이스의 크기를 변경합니다. 인터페이스는 당신의 해상도에 따라 확장되는데 이 설정은 그 확장의 정도를
-                제어합니다.
+                메뉴, HUD 및 글자 크기를 기기의 기본 UI 크기 대비 60%에서 200%까지 변경합니다. 현재 브라우저에만 저장됩니다.
             scales:
                 super_small: 매우 작게
                 small: 작게

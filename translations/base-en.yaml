@@ -390,7 +390,6 @@ ingame:
         rotate: Rotate
         cancel: Cancel
         erase: Erase
-        menu: Menu
     # This is shown in the top left corner and displays useful keybindings in
     # every situation
     keybindingsOverlay:
@@ -1048,9 +1047,9 @@ settings:
 
     labels:
         uiScale:
-            title: Interface scale
+            title: GUI size
             description: >-
-                Changes the size of the user interface. The interface will still scale based on your device's resolution, but this setting controls the amount of scaling.
+                Adjusts the size of menus, HUD and text from 60% to 200% of the device's normal interface size. Saved only in this browser.
             scales:
                 super_small: Super small
                 small: Small

@@ -60,6 +60,7 @@ export class Camera extends BasicSerializableObject {
         this.pendingTouch = null;
         this.touchGestureStarted = false;
         this.touchGestureBlocked = false;
+        this.touchPlacementSelection = null;
         this.touchDeleteMode = false;
         this.lastInputWasTouch = false;
 
@@ -539,6 +540,12 @@ export class Camera extends BasicSerializableObject {
      * Touch start handler
      * @param {TouchEvent} event
      */
+    getTouchPlacementSelection() {
+        const parts = this.root.hud?.parts;
+        return parts?.buildingPlacer?.currentMetaBuilding?.get() ||
+            parts?.blueprintPlacer?.currentBlueprint?.get() || null;
+    }
+
     onTouchStart(event) {
         if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
@@ -550,6 +557,9 @@ export class Camera extends BasicSerializableObject {
             this.pendingTouch = new Vector(touch.clientX, touch.clientY);
             this.root.app.mousePosition = this.pendingTouch;
             this.touchGestureStarted = false;
+            this.touchPlacementSelection = !this.touchDeleteMode &&
+                !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()
+                ? this.getTouchPlacementSelection() : null;
         } else if (event.touches.length >= 2) {
             // Do not treat a pinch as a building placement or a selection completion.
             this.cancelTouchDrag();
@@ -564,6 +574,8 @@ export class Camera extends BasicSerializableObject {
 
     cancelTouchDrag() {
         this.pendingTouch = null;
+        this.touchPlacementSelection = null;
+        if (this.lastInputWasTouch) this.root.app.mousePosition = null;
         this.touchGestureStarted = false;
         this.currentlyMoving = false;
         this.currentlyPinching = false;
@@ -584,6 +596,8 @@ export class Camera extends BasicSerializableObject {
             const touch = event.touches[0];
             const pos = new Vector(touch.clientX, touch.clientY);
             this.root.app.mousePosition = pos;
+            // Building/blueprint placement is preview-only until touchend.
+            if (this.touchPlacementSelection) return false;
             if (this.pendingTouch && !this.touchGestureStarted && this.pendingTouch.distanceSquare(pos) >= 36) {
                 this.touchGestureStarted = true;
                 if (this.touchDeleteMode) {
@@ -638,7 +652,17 @@ export class Camera extends BasicSerializableObject {
         if (this.pendingTouch) {
             const pos = new Vector(touch.clientX, touch.clientY);
             this.root.app.mousePosition = pos;
-            if (!this.touchGestureStarted) {
+            if (this.touchPlacementSelection) {
+                if (this.touchPlacementSelection === this.getTouchPlacementSelection() &&
+                    !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()) {
+                    const placer = this.root.hud.parts.buildingPlacer;
+                    if (placer.currentMetaBuilding.get() === this.touchPlacementSelection) {
+                        placer.commitTouchPlacement(pos);
+                    } else {
+                        this.downPreHandler.dispatch(pos, enumMouseButton.left);
+                    }
+                }
+            } else if (!this.touchGestureStarted) {
                 if (this.touchDeleteMode) {
                     this.downPreHandler.dispatch(pos, enumMouseButton.right);
                 } else {
@@ -648,8 +672,10 @@ export class Camera extends BasicSerializableObject {
             this.combinedSingleTouchStopHandler(pos.x, pos.y);
         }
         this.pendingTouch = null;
+        this.touchPlacementSelection = null;
         this.touchGestureStarted = false;
         this.touchGestureBlocked = false;
+        this.root.app.mousePosition = null;
         return false;
     }
 

@@ -74,16 +74,29 @@
 
     &[hidden] { display: none; }
     button {
-        min-height: 40px;
-        min-width: 52px;
-        padding: 4px 8px;
-        font-size: 12px;
+        min-height: max(44px, 3rem);
+        min-width: max(56px, 4rem);
+        padding: 0.4rem 0.7rem;
+        font-size: max(12px, 1.2rem);
+        box-sizing: border-box;
+        background: #e6e8ed;
+        color: #535963;
+        border: 1px solid rgba(80, 89, 104, 0.16);
+        border-radius: $globalBorderRadius;
         pointer-events: auto;
+        @include DarkThemeOverride {
+            background: $darkModeControlsBackground;
+            color: #ddd;
+        }
     }
     button[aria-pressed="true"] {
-        outline: 2px solid #e3a13d;
-        background-color: #9b6029;
-        color: white;
+        outline: 2px solid #8b96a5;
+        background-color: #c4cad3;
+        color: #39414d;
+        @include DarkThemeOverride {
+            background: #666e7a;
+            color: #fff;
+        }
     }
 }
 body.uiHidden #ingame_HUD_TouchControls { display: none; }
@@ -92,6 +105,6 @@ body.uiHidden #ingame_HUD_TouchControls { display: none; }
 body:has(> #ingame_HUD_TouchControls:not([hidden])) {
     #ingame_HUD_PlacementHints,
     #ingame_HUD_PlacerVariants {
-        right: calc(max(8px, env(safe-area-inset-right)) + 96px);
+        right: calc(max(8px, env(safe-area-inset-right)) + max(80px, 6.5rem));
     }
 }
