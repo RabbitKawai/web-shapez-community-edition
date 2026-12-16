@@ -44,6 +44,9 @@ mainMenu:
         warningPuzzleDLC: 퍼즐 DLC는 모드와 호환되지 않습니다. DLC 플레이 전 모든 모드를 비활성화 해주세요.
     noActiveSavegames: No active savegames found - Click play to start a new game!
 dialogs:
+    saveWriteFailed:
+        title: 저장 실패
+        desc: 최근 진행 상황을 저장하지 못했습니다. 현재 게임은 유지됩니다. 저장 공간 또는 브라우저 권한을 확인한 후 다시 저장해 주세요.
     buttons:
         ok: 확인
         delete: 지우기

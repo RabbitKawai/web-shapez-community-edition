@@ -82,6 +82,7 @@ export class InGameState extends GameState {
          * @TODO: This doesn't realy fit here
          */
         this.currentSavePromise = null;
+        this.saveFailureNotified = false;
     }
 
     get dialogs() {
@@ -192,8 +193,18 @@ export class InGameState extends GameState {
             );
             return;
         }
+        const previousStage = this.stage;
+        const pendingSave = this.currentSavePromise;
         this.stageLeavingGame();
-        this.doSave().then(() => {
+
+        // Finish any older autosave, then capture the final game state while simulation is paused.
+        Promise.resolve(pendingSave).then(() => this.doSave()).then(success => {
+            if (success === false) {
+                this.switchStage(previousStage);
+                this.saveFailureNotified = true;
+                this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+                return;
+            }
             this.moveToState(stateId, payload);
         });
     }
@@ -494,18 +505,29 @@ export class InGameState extends GameState {
         }
 
         logger.log("Starting to save game ...");
-        this.savegame.updateData(this.core.root);
-
-        this.currentSavePromise = this.savegame
-            .writeSavegameAndMetadata()
-            .catch(err => {
-                // Catch errors
-                logger.warn("Failed to save:", err);
+        this.currentSavePromise = Promise.resolve()
+            .then(() => {
+                if (this.savegame.updateData(this.core.root) === false) {
+                    throw new Error("Failed to serialize game state");
+                }
+                return this.savegame.writeSavegameAndMetadata();
             })
             .then(() => {
-                // Clear promise
                 logger.log("Saved!");
+                this.saveFailureNotified = false;
                 this.core.root.signals.gameSaved.dispatch();
+                return true;
+            })
+            .catch(err => {
+                logger.warn("Failed to save:", err);
+                // Keep the current game open on failure; autosaves should not open repeated dialogs.
+                if (this.stage === GAME_LOADING_STATES.s10_gameRunning && !this.saveFailureNotified) {
+                    this.saveFailureNotified = true;
+                    this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+                }
+                return false;
+            })
+            .finally(() => {
                 this.currentSavePromise = null;
             });
 

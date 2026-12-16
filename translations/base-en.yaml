@@ -152,6 +152,9 @@ puzzleMenu:
             Your puzzle autocompletes itself! Please make sure your constant producers are not directly delivering to your goal acceptors.
 
 dialogs:
+    saveWriteFailed:
+        title: Save failed
+        desc: Your latest progress could not be saved. The current game is still open. Free up storage or check your browser permissions, then try saving again.
     buttons:
         ok: OK
         delete: Delete

@@ -50,7 +50,7 @@ async function savedFiles(page) {
     const page = await context.newPage();
     const errors = [];
     const puzzleRequests = [];
-    page.on("request", request => { if (/api\\.shapez\\.io|puzzle-full\\.mp3/.test(request.url())) puzzleRequests.push(request.url()); });
+    page.on("request", request => { if (/api\.shapez\.io|puzzle-full\.mp3/.test(request.url())) puzzleRequests.push(request.url()); });
     page.on("pageerror", error => { errors.push(String(error)); console.error(error); });
     page.on("console", message => {
         if (message.type() === "error" || message.type() === "warning") console.log(message.type(), message.text());
@@ -99,6 +99,56 @@ async function savedFiles(page) {
         assert.equal(await page.locator(".mainWrapper").getAttribute("data-columns"), "1");
         assert.deepEqual(puzzleRequests, [], "Web edition must not load puzzle API or music");
         console.log("PASS: web edition has no Puzzle DLC entry point or puzzle requests");
+
+        const failureContext = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
+        try {
+            const failurePage = await failureContext.newPage();
+            const runtimeErrors = [];
+            const saveLogs = [];
+            failurePage.on("pageerror", error => runtimeErrors.push(String(error)));
+            failurePage.on("console", message => {
+                if (/Failed to save:|Saved!/.test(message.text())) saveLogs.push(message.text());
+            });
+            await failurePage.goto(url);
+            await gameStart(failurePage, ".playButton");
+            await failurePage.keyboard.press("Escape");
+            const menu = failurePage.locator("#ingame_HUD_SettingsMenu.visible button.menu");
+            await menu.waitFor({ state: "visible", timeout });
+            await failurePage.evaluate(() => {
+                const originalPut = IDBObjectStore.prototype.put;
+                window.__restoreSaveTest = () => { IDBObjectStore.prototype.put = originalPut; };
+                IDBObjectStore.prototype.put = function(value, key) {
+                    if (this.name === "files" && typeof key === "string" && /savegame-.*\.bin/.test(key)) {
+                        throw new DOMException("Injected test storage failure", "QuotaExceededError");
+                    }
+                    return originalPut.call(this, value, key);
+                };
+            });
+            saveLogs.length = 0;
+            await menu.click({ timeout });
+            const warning = failurePage.locator(".dialogInner").filter({
+                has: failurePage.locator("h1.title", { hasText: "Save failed" })
+            });
+            await warning.waitFor({ state: "visible", timeout });
+            assert.equal(await failurePage.locator("body").getAttribute("id"), "state_InGameState");
+            assert(saveLogs.some(line => line.includes("Failed to save:")), "Injected save failure was not reported");
+            const failureIndex = saveLogs.findIndex(line => line.includes("Failed to save:"));
+            assert(!saveLogs.slice(failureIndex + 1).some(line => line.includes("Saved!")), "False save success after failed write");
+            assert.deepEqual(runtimeErrors, []);
+            await failurePage.screenshot({ path: "web-test-results/save-failure.png" });
+            await failurePage.evaluate(() => window.__restoreSaveTest());
+            await warning.locator(".buttons button").first().click({ timeout });
+            await menu.click({ timeout });
+            await failurePage.locator(".continueButton").waitFor({ state: "visible", timeout });
+            await failurePage.reload();
+            await failurePage.locator(".continueButton").waitFor({ state: "visible", timeout });
+            await gameStart(failurePage, ".continueButton");
+            assert.deepEqual(runtimeErrors, []);
+            console.log("PASS: failed save keeps game open, and retry persists a resumable save");
+        } finally {
+            await failureContext.close();
+        }
+
 
         for (const localeTest of [
             { locale: "ko-KR", text: "시작", id: "kor" },
