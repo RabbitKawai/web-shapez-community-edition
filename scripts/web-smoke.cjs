@@ -262,10 +262,35 @@ async function savedFiles(page) {
             mobilePage.on("pageerror", error => mobileErrors.push(String(error)));
             await mobilePage.goto(url);
             await mobilePage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await mobilePage.evaluate(() => window.innerWidth), 844, "Mobile viewport should use device CSS width");
+            const initialGuiSize = await mobilePage.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+            await mobilePage.locator(".settingsButton").tap({ timeout: 15000 });
+            await mobilePage.locator('[data-category-btn="userInterface"]').tap({ timeout: 15000 });
+            const scale = mobilePage.locator('[data-setting="uiScale"]');
+            await scale.tap({ timeout: 15000 });
+            const savedScale = mobilePage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+            await mobilePage.locator('[data-optionvalue="scale_150"]').tap({ timeout: 15000 });
+            await savedScale;
+            assert.equal(await scale.innerText(), "150%");
+            assert.equal(await mobilePage.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)), initialGuiSize * 1.5);
+            await mobilePage.reload();
+            await mobilePage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await mobilePage.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)), initialGuiSize * 1.5);
+            await mobilePage.locator(".settingsButton").tap({ timeout: 15000 });
+            await mobilePage.locator('[data-category-btn="userInterface"]').tap({ timeout: 15000 });
+            await scale.tap({ timeout: 15000 });
+            const resetScale = mobilePage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+            await mobilePage.locator('[data-optionvalue="regular"]').tap({ timeout: 15000 });
+            await resetScale;
+            await mobilePage.locator("#state_SettingsState .backButton").tap({ timeout: 15000 });
+            console.log("PASS: mobile GUI scale changes and persists independently");
             await gameStart(mobilePage, ".playButton", true);
             assert(await mobilePage.locator("#ingame_Canvas").evaluate(c => c.width > 0 && c.height > 0));
             const controls = mobilePage.locator("#ingame_HUD_TouchControls");
             await controls.waitFor({ state: "visible", timeout });
+            assert.deepEqual(await controls.locator("button").evaluateAll(buttons => buttons.map(b => b.textContent)), ["Rotate", "Erase", "Cancel"]);
+            assert.equal(await controls.locator(".touch-menu").count(), 0);
+            assert.equal(await controls.locator(".touch-rotate").evaluate(e => getComputedStyle(e).backgroundColor), "rgb(230, 232, 237)");
             const erase = controls.locator(".touch-erase");
             // Check the actual stacking order and hit target. Do not force clicks.
             assert(await controls.evaluate(el => {
@@ -294,7 +319,7 @@ async function savedFiles(page) {
                 send("touchend", [c], [d]);
                 send("touchcancel", [], []);
             });
-            await controls.locator(".touch-menu").tap({ timeout: 15000 });
+            await mobilePage.locator("#ingame_HUD_GameMenu .settings").tap({ timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible").waitFor({ state: "visible", timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout: 15000 });
             await controls.waitFor({ state: "visible", timeout });

@@ -146,7 +146,8 @@ Object.assign(camera, {
     combinedSingleTouchMoveHandler: (x, y) => calls.push("move:" + x + "," + y),
     combinedSingleTouchStopHandler: () => calls.push("stop"),
     clampZoomLevel() { this.zoomLevel = Math.min(2, Math.max(0.25, this.zoomLevel)); },
-    clampToBounds() {}
+    clampToBounds() {},
+    getIsMapOverlayActive() { return false; }
 });
 const point = (x, y) => ({ clientX: x, clientY: y });
 const event = (type, touches, changedTouches = []) => ({ type, touches, changedTouches, cancelable: true, preventDefault() {} });
@@ -180,3 +181,71 @@ assert.deepEqual(calls, ["down:right", "stop"]);
 assert.equal(clickModule.isSyntheticTouchMouse({ sourceCapabilities: { firesTouchEvents: true } }), true);
 assert.equal(clickModule.isSyntheticTouchMouse({ sourceCapabilities: { firesTouchEvents: false } }), false);
 console.log("PASS: touch tap, drag threshold, pinch anchor, cancellation, erase and hybrid mouse arbitration");
+
+
+// A selected building follows the finger, but the simulation is untouched until
+// release. Pinching, cancellation and selection changes never commit a placement.
+calls.length = 0;
+camera.touchDeleteMode = false;
+let selection = { id: "belt" };
+let blocking = false;
+const committed = [];
+camera.root.hud = {
+    hasBlockingOverlayOpen: () => blocking,
+    parts: { buildingPlacer: {
+        currentMetaBuilding: { get: () => selection },
+        commitTouchPlacement: p => committed.push([p.x, p.y])
+    } }
+};
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+assert.equal(camera.touchPlacementSelection, selection);
+camera.onTouchMove(event("touchmove", [point(180, 120)]));
+camera.onTouchMove(event("touchmove", [point(250, 160)]));
+assert.deepEqual(committed, []);
+assert.deepEqual(calls, [], "Preview movement must not dispatch mouse-down or drag placement");
+assert.equal(camera.root.app.mousePosition.x, 250);
+camera.onTouchEnd(event("touchend", [], [point(260, 170)]));
+assert.deepEqual(committed, [[260, 170]]);
+assert.equal(camera.touchPlacementSelection, null);
+assert.equal(camera.root.app.mousePosition, null);
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+camera.onTouchMove(event("touchmove", [point(160, 110)]));
+camera.onTouchEnd(event("touchcancel", [], []));
+assert.equal(committed.length, 1);
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+camera.onTouchStart(event("touchstart", [point(100, 100), point(140, 100)]));
+camera.onTouchEnd(event("touchend", [point(140, 100)], [point(100, 100)]));
+camera.onTouchEnd(event("touchend", [], [point(140, 100)]));
+assert.equal(committed.length, 1);
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+selection = { id: "miner" };
+camera.onTouchEnd(event("touchend", [], [point(100, 100)]));
+assert.equal(committed.length, 1);
+camera.onTouchStart(event("touchstart", [point(100, 100)]));
+blocking = true;
+camera.onTouchEnd(event("touchend", [], [point(100, 100)]));
+assert.equal(committed.length, 1);
+console.log("PASS: touch building preview follows finger and commits only at release");
+
+// The actual placement logic still uses the normal engine validation and audio.
+stubs["../base_hud_part"] = { BaseHUDPart: class {} };
+const { HUDBuildingPlacerLogic } = load("src/js/game/hud/parts/building_placer_logic.js");
+const placements = [];
+const sounds = [];
+let allowed = false;
+const building = { getPlacementSound: () => "belt" };
+const logic = Object.create(HUDBuildingPlacerLogic.prototype);
+logic.currentMetaBuilding = { get: () => building };
+logic.root = {
+    camera: { getIsMapOverlayActive: () => false, screenToWorld: pos => ({ toTileSpace: () => pos }) },
+    hud: { hasBlockingOverlayOpen: () => false },
+    soundProxy: { playUi: s => sounds.push(s) }
+};
+logic.tryPlaceCurrentBuildingAt = tile => { placements.push(tile); return allowed; };
+assert.equal(logic.commitTouchPlacement({ x: 3, y: 5 }), false);
+assert.equal(sounds.length, 0);
+allowed = true;
+assert.equal(logic.commitTouchPlacement({ x: 4, y: 6 }), true);
+assert.deepEqual(placements, [{ x: 3, y: 5 }, { x: 4, y: 6 }]);
+assert.deepEqual(sounds, ["belt"]);
+console.log("PASS: touch placement uses existing game placement validation and sound");
