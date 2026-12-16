@@ -6,12 +6,13 @@ const path = require("node:path");
 const url = "http://127.0.0.1:8080/shapez/";
 const timeout = 120000;
 
-async function gameStart(page, selector) {
+async function gameStart(page, selector, touch = false) {
     const started = page.waitForEvent("console", {
         predicate: message => message.text().includes("GAME STARTED"),
         timeout,
     });
-    await page.locator(selector).first().click({ timeout });
+    if (touch) await page.locator(selector).first().tap({ timeout });
+    else await page.locator(selector).first().click({ timeout });
     await started;
     await page.locator("#state_InGameState canvas").first().waitFor({ state: "visible", timeout });
 }
@@ -162,6 +163,27 @@ async function savedFiles(page) {
             await lowPage.goto(url);
             await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
             assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
+            async function toggleProfile(expected, next) {
+                await lowPage.locator(".settingsButton").click({ timeout });
+                await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
+                const toggle = lowPage.locator('[data-setting="lowSpecMode"]');
+                assert.equal(await toggle.evaluate(e => e.classList.contains("checked")), expected);
+                const saved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+                await toggle.click({ timeout });
+                await saved;
+                assert.equal(await toggle.evaluate(e => e.classList.contains("checked")), next);
+                await lowPage.locator("#state_SettingsState .backButton").click({ timeout });
+                await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            }
+            await toggleProfile(true, false);
+            await lowPage.reload();
+            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
+            await toggleProfile(false, true);
+            await lowPage.reload();
+            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
+            console.log("PASS: low-spec toggle persists across reloads");
             await gameStart(lowPage, ".playButton");
             const dimensions = await lowPage.locator("#ingame_Canvas").evaluate(c => ({
                 w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight,
@@ -184,6 +206,26 @@ async function savedFiles(page) {
             console.log("PASS: low-spec resize and save/resume");
         } finally {
             await lowSpec.close();
+        }
+
+        const mobile = await browser.newContext({
+            locale: "en-US", viewport: { width: 844, height: 390 },
+            deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+            userAgent: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        });
+        try {
+            const mobilePage = await mobile.newPage();
+            const mobileErrors = [];
+            mobilePage.on("pageerror", error => mobileErrors.push(String(error)));
+            await mobilePage.goto(url);
+            await mobilePage.locator(".playButton").waitFor({ state: "visible", timeout });
+            await gameStart(mobilePage, ".playButton", true);
+            assert(await mobilePage.locator("#ingame_Canvas").evaluate(c => c.width > 0 && c.height > 0));
+            assert.deepEqual(mobileErrors, []);
+            await mobilePage.screenshot({ path: "web-test-results/mobile-landscape.png" });
+            console.log("PASS: mobile landscape touch startup");
+        } finally {
+            await mobile.close();
         }
 
         for (const localeTest of [

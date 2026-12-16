@@ -5,6 +5,7 @@ import { Application } from "../application";
 import { ExplainedResult } from "../core/explained_result";
 import { Logger } from "../core/logging";
 import { ReadWriteProxy } from "../core/read_write_proxy";
+import { getDefaultLowSpecMode, setLowSpecMode } from "../core/web_performance";
 import { THEMES, applyGameTheme } from "../game/theme";
 import { LANGUAGES } from "../languages";
 import { T } from "../translations";
@@ -277,6 +278,7 @@ function initializeSettings() {
             changeCb: (app, id) => {},
         }),
 
+        new BoolSetting("lowSpecMode", getDefaultLowSpecMode() ? enumCategories.performance : null, (app, value) => setLowSpecMode(value)),
         new BoolSetting("lowQualityMapResources", enumCategories.performance, (app, value) => {}),
         new BoolSetting("disableTileGrid", enumCategories.performance, (app, value) => {}),
         new BoolSetting("lowQualityTextures", enumCategories.performance, (app, value) => {}),
@@ -315,6 +317,7 @@ class SettingsStorage {
 
         this.enableColorBlindHelper = false;
 
+        this.lowSpecMode = getDefaultLowSpecMode();
         this.lowQualityMapResources = false;
         this.disableTileGrid = false;
         this.lowQualityTextures = false;
@@ -545,7 +548,7 @@ export class ApplicationSettings extends ReadWriteProxy {
     }
 
     getCurrentVersion() {
-        return 32;
+        return 33;
     }
 
     /** @param {{settings: SettingsStorage, version: number}} data */
@@ -699,6 +702,11 @@ export class ApplicationSettings extends ReadWriteProxy {
 
         if (data.version < 32) {
             data.version = 32;
+        }
+
+        if (data.version < 33) {
+            data.settings.lowSpecMode = getDefaultLowSpecMode();
+            data.version = 33;
         }
 
         // MODS

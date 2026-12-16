@@ -1,6 +1,6 @@
 import { globalConfig, THIRDPARTY_URLS } from "../core/config";
 import { GameState } from "../core/game_state";
-import { isConstrainedWebDevice } from "../core/web_performance";
+import { isLowSpecMode } from "../core/web_performance";
 import { DialogWithForm } from "../core/modal_dialog_elements";
 import { FormElementInput } from "../core/modal_dialog_forms";
 import {
@@ -38,7 +38,7 @@ export class MainMenuState extends GameState {
                 ${this.app.platformWrapper.getSupportsAppExit() ? '<button class="exitAppButton" aria-label="Exit App"></button>' : ""}
             </div>
 
-            ${isConstrainedWebDevice() ? "" : `<video autoplay muted loop class="fullscreenBackgroundVideo">
+            ${isLowSpecMode() ? "" : `<video autoplay muted loop class="fullscreenBackgroundVideo">
                 <source src="res/bg_render.webm" type="video/webm">
             </video>`}
 
@@ -200,12 +200,14 @@ export class MainMenuState extends GameState {
 
         // Initialize video
         this.videoElement = this.htmlElement.querySelector("video");
-        this.videoElement.playbackRate = 0.9;
-        this.videoElement.addEventListener("canplay", () => {
-            if (this.videoElement) {
-                this.videoElement.classList.add("loaded");
-            }
-        });
+        if (this.videoElement) {
+            this.videoElement.playbackRate = 0.9;
+            this.videoElement.addEventListener("canplay", () => {
+                if (this.videoElement) {
+                    this.videoElement.classList.add("loaded");
+                }
+            });
+        }
 
         const clickHandling = {
             ".settingsButton": this.onSettingsButtonClicked,

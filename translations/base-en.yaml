@@ -1190,6 +1190,10 @@ settings:
                 Enabled by default, clears the cursor whenever you right click while you have a building selected for placement. If disabled, you can delete buildings by right-clicking while placing
                 a building.
 
+        lowSpecMode:
+            title: Low-spec mode
+            description: Limits game rendering resolution and unused canvas memory, and disables the animated menu background. This preference is saved only in this browser. Changes apply when returning to the game or main menu.
+
         lowQualityTextures:
             title: Low quality textures (Ugly)
             description: >-
