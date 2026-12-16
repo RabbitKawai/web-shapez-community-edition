@@ -278,11 +278,12 @@ function initializeSettings() {
             changeCb: (app, id) => {},
         }),
 
-        new BoolSetting("lowSpecMode", isWebEdition ? enumCategories.performance : null),
-        ...performanceKeys.map(key => new BoolSetting(key, isWebEdition ? enumCategories.performance : null)),
+        new BoolSetting("limitCanvasCache", isWebEdition ? enumCategories.performance : null),
+        new BoolSetting("disableMenuAnimation", isWebEdition ? enumCategories.performance : null),
         new BoolSetting("lowQualityMapResources", enumCategories.performance, (app, value) => {}),
         new BoolSetting("disableTileGrid", enumCategories.performance, (app, value) => {}),
         new BoolSetting("lowQualityTextures", enumCategories.performance, (app, value) => {}),
+        new BoolSetting("limitRenderResolution", isWebEdition ? enumCategories.performance : null),
 
         new BoolSetting("simplifiedBelts", enumCategories.performance, (app, value) => {}),
     ];
@@ -318,10 +319,9 @@ class SettingsStorage {
 
         this.enableColorBlindHelper = false;
 
-        this.lowSpecMode = getDefaultLowSpecMode();
-        this.limitRenderResolution = this.lowSpecMode;
-        this.limitCanvasCache = this.lowSpecMode;
-        this.disableMenuAnimation = this.lowSpecMode;
+        this.limitRenderResolution = false;
+        this.limitCanvasCache = getDefaultLowSpecMode();
+        this.disableMenuAnimation = getDefaultLowSpecMode();
         this.lowQualityMapResources = false;
         this.disableTileGrid = false;
         this.lowQualityTextures = false;
@@ -476,11 +476,7 @@ export class ApplicationSettings extends ReadWriteProxy {
         }
         const settings = this.getAllSettings();
         settings[key] = value;
-        if (key === "lowSpecMode") {
-            for (const option of performanceKeys) settings[option] = value;
-        }
-        if (key === "lowSpecMode" || performanceKeys.includes(key)) {
-            settings.lowSpecMode = performanceKeys.every(option => settings[option] === true);
+        if (performanceKeys.includes(key)) {
             applyPerformancePreferences(settings);
         }
         if (setting.changeCb) {
@@ -561,7 +557,7 @@ export class ApplicationSettings extends ReadWriteProxy {
     }
 
     getCurrentVersion() {
-        return 34;
+        return 35;
     }
 
     /** @param {{settings: SettingsStorage, version: number}} data */
@@ -726,6 +722,14 @@ export class ApplicationSettings extends ReadWriteProxy {
             // Preserve the previous saved preference, including an explicit opt-out.
             for (const key of performanceKeys) data.settings[key] = data.settings.lowSpecMode === true;
             data.version = 34;
+        }
+
+        if (data.version < 35) {
+            // Previous versions automatically enabled this cap, so reset it once.
+            // Preserve the independent cache and animation preferences.
+            data.settings.limitRenderResolution = false;
+            delete data.settings.lowSpecMode;
+            data.version = 35;
         }
 
         // MODS

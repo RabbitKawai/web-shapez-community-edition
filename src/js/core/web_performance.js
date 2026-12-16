@@ -12,7 +12,11 @@ export function getDefaultLowSpecMode() {
         navigator.userAgentData?.mobile === true;
 }
 
-const options = Object.fromEntries(performanceKeys.map(key => [key, getDefaultLowSpecMode()]));
+const options = {
+    limitRenderResolution: false,
+    limitCanvasCache: getDefaultLowSpecMode(),
+    disableMenuAnimation: getDefaultLowSpecMode(),
+};
 export function applyPerformancePreferences(settings) {
     for (const key of performanceKeys) options[key] = isWebEdition && settings[key] === true;
 }

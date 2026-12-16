@@ -1190,11 +1190,8 @@ settings:
                 Enabled by default, clears the cursor whenever you right click while you have a building selected for placement. If disabled, you can delete buildings by right-clicking while placing
                 a building.
 
-        lowSpecMode:
-            title: Low-spec preset
-            description: Toggles all three options below. The switch is checked only when all three are enabled. Individual options can be changed independently.
         limitRenderResolution:
-            title: Limit rendering resolution
+            title: Limit rendering resolution (Ugly)
             description: Caps the game canvas at approximately 1280 x 800 pixels without changing the game simulation or UI size.
         limitCanvasCache:
             title: Reduce canvas cache memory

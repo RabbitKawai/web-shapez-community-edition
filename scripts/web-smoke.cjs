@@ -163,52 +163,44 @@ async function savedFiles(page) {
             await lowPage.goto(url);
             await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
             assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
-            async function toggleProfile(expected, next) {
+            async function openPerformance() {
                 await lowPage.locator(".settingsButton").click({ timeout });
                 await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
-                const toggle = lowPage.locator('[data-setting="lowSpecMode"]');
-                assert.equal(await toggle.evaluate(e => e.classList.contains("checked")), expected);
-                const saved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
-                await toggle.click({ timeout });
-                await saved;
-                assert.equal(await toggle.evaluate(e => e.classList.contains("checked")), next);
-                await lowPage.locator("#state_SettingsState .backButton").click({ timeout });
-                await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
             }
-            await toggleProfile(true, false);
-            await lowPage.reload();
-            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
-            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
-            await toggleProfile(false, true);
-            // Override just the menu video without changing the render or cache options.
-            await lowPage.locator(".settingsButton").click({ timeout });
-            await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
             const checked = key => lowPage.locator('[data-setting="' + key + '"]').evaluate(e => e.classList.contains("checked"));
-            const customSaved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
-            await lowPage.locator('[data-setting="disableMenuAnimation"]').click({ timeout });
-            await customSaved;
-            assert.equal(await checked("lowSpecMode"), false);
-            assert.equal(await checked("limitRenderResolution"), true);
+            async function toggle(key) {
+                const saved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+                await lowPage.locator('[data-setting="' + key + '"]').click({ timeout });
+                await saved;
+            }
+            await openPerformance();
+            assert.equal(await lowPage.locator('[data-setting="lowSpecMode"]').count(), 0);
+            assert.equal(await checked("limitRenderResolution"), false);
             assert.equal(await checked("limitCanvasCache"), true);
-            assert.equal(await checked("disableMenuAnimation"), false);
-            await lowPage.reload();
-            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
-            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
-            await lowPage.locator(".settingsButton").click({ timeout });
-            await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
-            assert.equal(await checked("limitRenderResolution"), true);
-            assert.equal(await checked("limitCanvasCache"), true);
-            assert.equal(await checked("disableMenuAnimation"), false);
-            const restoreSaved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
-            await lowPage.locator('[data-setting="lowSpecMode"]').click({ timeout });
-            await restoreSaved;
+            assert.equal(await checked("disableMenuAnimation"), true);
             await lowPage.locator("#state_SettingsState .backButton").click({ timeout });
-            console.log("PASS: independent performance options persist and preset updates all options");
-            await lowPage.reload();
-            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
-            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
-            console.log("PASS: low-spec toggle persists across reloads");
             await gameStart(lowPage, ".playButton");
+            assert(await lowPage.locator("#ingame_Canvas").evaluate(c => c.width >= c.clientWidth * 1.9 && c.height >= c.clientHeight * 1.9));
+            console.log("PASS: low-spec default retains native resolution");
+            await lowPage.keyboard.press("Escape");
+            await lowPage.locator("#ingame_HUD_SettingsMenu.visible button.menu").click({ timeout });
+            await lowPage.locator(".continueButton").waitFor({ state: "visible", timeout });
+            await openPerformance();
+            await toggle("disableMenuAnimation");
+            assert.equal(await checked("limitRenderResolution"), false);
+            assert.equal(await checked("limitCanvasCache"), true);
+            assert.equal(await checked("disableMenuAnimation"), false);
+            await toggle("limitRenderResolution");
+            await lowPage.reload();
+            await lowPage.locator(".continueButton").waitFor({ state: "visible", timeout });
+            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
+            await openPerformance();
+            assert.equal(await checked("limitRenderResolution"), true);
+            assert.equal(await checked("limitCanvasCache"), true);
+            assert.equal(await checked("disableMenuAnimation"), false);
+            await lowPage.locator("#state_SettingsState .backButton").click({ timeout });
+            console.log("PASS: independent options persist without master preset");
+            await gameStart(lowPage, ".continueButton");
             const dimensions = await lowPage.locator("#ingame_Canvas").evaluate(c => ({
                 w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight,
                 dpr: devicePixelRatio, scale: c.getContext("2d").getTransform().a
@@ -246,7 +238,8 @@ async function savedFiles(page) {
             assert.equal(await highPage.locator(".fullscreenBackgroundVideo").count(), 1);
             await highPage.locator(".settingsButton").click({ timeout });
             await highPage.locator('[data-category-btn="performance"]').click({ timeout });
-            for (const key of ["lowSpecMode", "limitRenderResolution", "limitCanvasCache", "disableMenuAnimation"]) {
+            assert.equal(await highPage.locator('[data-setting="lowSpecMode"]').count(), 0);
+            for (const key of ["limitRenderResolution", "limitCanvasCache", "disableMenuAnimation"]) {
                 assert.equal(await highPage.locator('[data-setting="' + key + '"]').evaluate(e => e.classList.contains("checked")), false);
             }
             await highPage.locator("#state_SettingsState .backButton").click({ timeout });

@@ -1,6 +1,5 @@
 import { THIRDPARTY_URLS } from "../core/config";
 import { TextualGameState } from "../core/textual_game_state";
-import { performanceKeys } from "../core/web_performance";
 import { formatSecondsToTimeAgo } from "../core/utils";
 import { enumCategories } from "../profile/application_settings";
 import { T } from "../translations";
@@ -167,11 +166,6 @@ export class SettingsState extends TextualGameState {
                 element,
                 () => {
                     setting.modify();
-                    if (setting.id === "lowSpecMode" || performanceKeys.includes(setting.id)) {
-                        for (const handle of this.app.settings.settingHandles) {
-                            if (handle.categoryId && (handle.id === "lowSpecMode" || performanceKeys.includes(handle.id))) handle.syncValueToElement();
-                        }
-                    }
                 },
                 { preventDefault: false }
             );
