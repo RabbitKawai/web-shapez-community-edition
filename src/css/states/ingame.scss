@@ -60,13 +60,15 @@
 
 #ingame_HUD_TouchControls {
     position: fixed;
-    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
     top: 50%;
     transform: translateY(-50%);
     display: flex;
     flex-direction: column;
     gap: 5px;
-    z-index: 30;
+    // Layer order is assigned centrally in main.scss, above normal HUD and below dialogs.
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     pointer-events: auto;
     touch-action: manipulation;
 
@@ -85,3 +87,11 @@
     }
 }
 body.uiHidden #ingame_HUD_TouchControls { display: none; }
+
+// Leave room for the touch controls beside the building information and variants.
+body:has(> #ingame_HUD_TouchControls:not([hidden])) {
+    #ingame_HUD_PlacementHints,
+    #ingame_HUD_PlacerVariants {
+        right: calc(max(8px, env(safe-area-inset-right)) + 96px);
+    }
+}

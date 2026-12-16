@@ -267,7 +267,15 @@ async function savedFiles(page) {
             const controls = mobilePage.locator("#ingame_HUD_TouchControls");
             await controls.waitFor({ state: "visible", timeout });
             const erase = controls.locator(".touch-erase");
-            await erase.tap({ timeout });
+            // Check the actual stacking order and hit target. Do not force clicks.
+            assert(await controls.evaluate(el => {
+                const z = node => Number(getComputedStyle(node).zIndex);
+                const canvas = document.querySelector("#ingame_Canvas");
+                const dialog = document.querySelector("#ingame_HUD_SettingsMenu");
+                return z(el) > z(canvas) && (!dialog || z(el) < z(dialog));
+            }));
+            await mobilePage.screenshot({ path: "web-test-results/mobile-controls-before-tap.png" });
+            await erase.tap({ timeout: 15000 });
             assert.equal(await erase.getAttribute("aria-pressed"), "true");
             await controls.locator(".touch-cancel").tap({ timeout });
             assert.equal(await erase.getAttribute("aria-pressed"), "false");
@@ -286,14 +294,18 @@ async function savedFiles(page) {
                 send("touchend", [c], [d]);
                 send("touchcancel", [], []);
             });
-            await controls.locator(".touch-menu").tap({ timeout });
-            await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout });
+            await controls.locator(".touch-menu").tap({ timeout: 15000 });
+            await mobilePage.locator("#ingame_HUD_SettingsMenu.visible").waitFor({ state: "visible", timeout: 15000 });
+            await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout: 15000 });
             await controls.waitFor({ state: "visible", timeout });
             assert.deepEqual(mobileErrors, []);
             assert.equal(await mobilePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
             await mobilePage.screenshot({ path: "web-test-results/mobile-landscape.png" });
             console.log("PASS: mobile touch controls, pinch/cancel sequence and menu return");
             console.log("PASS: mobile landscape touch startup");
+        } catch (error) {
+            await mobile.pages()[0]?.screenshot({ path: "web-test-results/mobile-failure.png" }).catch(() => {});
+            throw error;
         } finally {
             await mobile.close();
         }
