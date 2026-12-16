@@ -305,7 +305,7 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
 
         // For touch, show the ordinary blue placement sprite only while a finger
         // is positioning the selected building. Do not leave a stale cursor on release.
-        if (this.root.camera.lastInputWasTouch && !this.root.camera.touchPlacementSelection) return;
+        if (this.root.camera.lastInputWasTouch && this.root.camera.touchPlacementSelection !== metaBuilding) return;
 
         // Draw direction lock
         if (this.isDirectionLockActive && !this.root.camera.touchPlacementSelection) {
