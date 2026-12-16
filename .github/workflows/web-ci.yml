@@ -6,11 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      deploy_pages:
-        description: 'Publish verified build to GitHub Pages (main branch only)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -65,35 +60,31 @@ jobs:
           name: web-test-results
           path: web-test-results/
           if-no-files-found: ignore
-      - name: Upload verified web build
-        uses: actions/upload-artifact@v4
-        with:
-          name: shapez-ce-web
-          path: build/
-          if-no-files-found: error
-      - name: Prepare Pages artifact
-        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
+      - name: Prepare Cloudflare Pages upload
         run: |
           cp LICENSE build/LICENSE
-          touch build/.nojekyll
-          git archive --format=zip --output=build/source.zip HEAD
-      - name: Upload Pages artifact
-        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v3
+          git rev-parse HEAD > build/BUILD_COMMIT.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [p for p in Path("build").rglob("*") if p.is_file()]
+          oversized = [str(p) for p in files if p.stat().st_size > 25 * 1024 * 1024]
+          if oversized:
+              raise SystemExit("Cloudflare Pages asset size limit exceeded: " + ", ".join(oversized))
+          if len(files) > 1000:
+              raise SystemExit("Cloudflare Pages dashboard direct-upload file count limit exceeded")
+          print(f"Cloudflare upload checks passed: {len(files)} files; largest = {max(p.stat().st_size for p in files)} bytes")
+          PY
+      - name: Upload verified Cloudflare Pages package
+        uses: actions/upload-artifact@v4
         with:
+          name: shapez-ce-cloudflare
           path: build/
-
-  deploy-pages:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
-    needs: build-web
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy verified build
-        id: deployment
-        uses: actions/deploy-pages@v4
+          if-no-files-found: error
+      - name: Archive corresponding source
+        run: git archive --format=zip --output="$RUNNER_TEMP/shapez-ce-source.zip" HEAD
+      - name: Upload corresponding source separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: shapez-ce-source
+          path: ${{ runner.temp }}/shapez-ce-source.zip
+          if-no-files-found: error
