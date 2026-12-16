@@ -290,7 +290,12 @@ async function savedFiles(page) {
             await controls.waitFor({ state: "visible", timeout });
             assert.deepEqual(await controls.locator("button").evaluateAll(buttons => buttons.map(b => b.textContent)), ["Rotate", "Erase"]);
             assert.equal(await controls.locator(".touch-menu, .touch-cancel").count(), 0);
-            assert.equal(await controls.locator(".touch-rotate").evaluate(e => getComputedStyle(e).backgroundColor), "rgb(230, 232, 237)");
+            assert(await controls.evaluate(el => {
+                const primary = el.parentElement.querySelector(".buildings.primary");
+                return getComputedStyle(el).backgroundColor === getComputedStyle(primary).backgroundColor &&
+                    el.firstElementChild.classList.contains("touch-direction") &&
+                    getComputedStyle(el.querySelector(".touch-rotate")).backgroundColor === "rgba(0, 0, 0, 0)";
+            }));
             const erase = controls.locator(".touch-erase");
             // The HUD is physically inside the toolbar, above its selection row.
             const toolbar = mobilePage.locator("#ingame_HUD_BuildingsToolbar");
@@ -331,7 +336,7 @@ async function savedFiles(page) {
             // The long-press menu must consume the held gesture and use the
             // existing marker dialog and persistent waypoint list.
             const contextMenu = mobilePage.locator(".dialogInner.optionChooserDialog").filter({
-                hasText: "Actions at this location"
+                has: mobilePage.locator("h1.title", { hasText: /^Actions$/ })
             });
             async function touchAt(type, x = 420, y = 150) {
                 await mobilePage.locator("#ingame_Canvas").evaluate((canvas, { type, x, y }) => {
@@ -371,6 +376,30 @@ async function savedFiles(page) {
                 return !tutorial || tutorial.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1;
             }, null, { timeout: 15000 });
             console.log("PASS: mobile long-press context menu, marker creation, area selection and HUD clearance");
+            // All notifications share the save toast container. Check its actual
+            // bottom clearance without relying on the timing of the autosave.
+            await mobilePage.waitForFunction(() => {
+                const toast = document.querySelector("#ingame_HUD_Notifications");
+                const row = document.querySelector("#ingame_HUD_TouchControls");
+                const toolbar = row?.parentElement;
+                return toast && toolbar && toast.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1;
+            }, null, { timeout: 15000 });
+            await mobilePage.mouse.move(420, 120);
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            await mobilePage.touchscreen.tap(420, 120);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            await mobilePage.keyboard.press("Shift");
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            await mobilePage.touchscreen.tap(420, 120);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            await erase.tap({ timeout: 15000 });
+            assert.equal(await erase.getAttribute("aria-pressed"), "true");
+            await mobilePage.mouse.move(425, 125);
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            assert.equal(await erase.getAttribute("aria-pressed"), "false");
+            await mobilePage.touchscreen.tap(420, 120);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            console.log("PASS: shared toolbar styling, notification clearance and hybrid input visibility");
             await mobilePage.locator("#ingame_HUD_GameMenu .settings").tap({ timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible").waitFor({ state: "visible", timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout: 15000 });

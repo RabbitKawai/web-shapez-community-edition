@@ -36,3 +36,7 @@ The existing browser-local GUI scale is now displayed as a percentage, with choi
 ## Touch context actions and HUD spacing
 
 A stationary 550 ms hold on the game canvas without an active building/blueprint or erase mode opens a scrollable action chooser at the held world position. Movement beyond 6 CSS pixels, additional fingers, release, cancellation, or leaving the game cancels the timer. The menu delegates marker creation/editing, hub navigation, pipette, area selection, copy/cut/delete/clear, last-blueprint paste, and layer switching to existing game actions; unlock and confirmation rules still apply. Select area arms the next touch drag, then long-press again for available selection actions. A ResizeObserver tracks the active toolbar height so tutorial and information panels reserve space above it. The menu is a native game dialog, not a floating browser context menu.
+
+## Touch HUD refinements
+
+The touch toolbar is ordered direction, rotate, erase and shares its translucent surface with the building rows. Real mouse movement/clicks or keyboard game input hide the touch-only row; a subsequent touch restores it. Compatibility mouse events from touch and text entry in forms do not change the input mode. Switching to mouse/keyboard clears touch-only erase and area-selection modes. Notification placement reserves the measured active toolbar height. Context-menu labels and GUI scale descriptions are concise; settings remain browser-local.

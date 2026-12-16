@@ -49,6 +49,10 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
 
         if (SUPPORT_TOUCH) {
             this.touchControls = makeDiv(parent, "ingame_HUD_TouchControls");
+            this.touchControls.hidden = this.root.app.lastInputMode !== "touch";
+            this.touchDirectionGuide = makeDiv(this.touchControls, null, ["touch-direction"], "—");
+            this.touchDirectionGuide.setAttribute("aria-label", T.ingame.touchControls.direction);
+            this.touchDirectionGuide.title = T.ingame.touchControls.direction;
             const actions = [
                 ["rotate", T.ingame.touchControls.rotate, () => {
                     if (this.currentMetaBuilding.get()) this.tryRotate();
@@ -72,9 +76,6 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
                 this.trackClicks(button, action, { consumeEvents: true });
                 if (id === "erase") this.touchEraseButton = button;
             }
-            this.touchDirectionGuide = makeDiv(this.touchControls, null, ["touch-direction"], "—");
-            this.touchDirectionGuide.setAttribute("aria-label", T.ingame.touchControls.direction);
-            this.touchDirectionGuide.title = T.ingame.touchControls.direction;
             this.syncTouchDeleteMode();
         }
     }
@@ -151,7 +152,8 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
     initialize() {
         super.initialize();
         if (this.touchControls) {
-            document.body.classList.add("touch-hud");
+            this.touchInputActive = this.root.app.lastInputMode === "touch";
+            document.body.classList.toggle("touch-hud", this.touchInputActive);
             this.touchToolbarObserver = new ResizeObserver(entries => {
                 const height = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect.height ?? 0;
                 document.body.style.setProperty("--touch-toolbar-height", Math.ceil(height) + "px");
@@ -367,7 +369,17 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
                 this.touchToolbarObserver?.disconnect();
                 this.touchToolbarObserver?.observe(toolbar.element);
             }
-            const hidden = !toolbar?.element || this.root.hud.hasBlockingOverlayOpen() ||
+            const touchActive = this.root.app.lastInputMode === "touch";
+            if (this.touchInputActive !== touchActive) {
+                this.touchInputActive = touchActive;
+                document.body.classList.toggle("touch-hud", touchActive);
+                if (!touchActive) {
+                    this.root.camera.touchDeleteMode = false;
+                    if (this.root.hud.parts.massSelector) this.root.hud.parts.massSelector.touchSelectionMode = false;
+                    this.syncTouchDeleteMode();
+                }
+            }
+            const hidden = !touchActive || !toolbar?.element || this.root.hud.hasBlockingOverlayOpen() ||
                 this.root.camera.getIsMapOverlayActive();
             if (this.touchControls.hidden !== hidden) this.touchControls.hidden = hidden;
             const selected = this.currentMetaBuilding.get();

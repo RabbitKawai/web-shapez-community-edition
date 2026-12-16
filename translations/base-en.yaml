@@ -387,12 +387,12 @@ dialogs:
 
 ingame:
     touchContext:
-        title: Actions at this location
-        marker: Add marker here
+        title: Actions
+        marker: Add marker
         editMarker: Edit marker
         hub: Return to hub
-        pick: Pick building or resource here
-        select: Select area (drag next)
+        pick: Pick building or resource
+        select: Select area
         selecting: Select area
         cancelSelect: Cancel area selection mode
         copy: Copy selected buildings
@@ -1066,7 +1066,7 @@ settings:
         uiScale:
             title: GUI size
             description: >-
-                Adjusts the size of menus, HUD and text from 60% to 200% of the device's normal interface size. Saved only in this browser.
+                Adjusts the size of menus, HUD and text from 60% to 200% of the device's normal interface size.
             scales:
                 super_small: Super small
                 small: Small

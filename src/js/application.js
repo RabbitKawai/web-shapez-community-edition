@@ -1,4 +1,5 @@
 import { AnimationFrame } from "./core/animation_frame";
+import { IS_MOBILE, SUPPORT_TOUCH } from "./core/config";
 import { BackgroundResourcesLoader } from "./core/background_resources_loader";
 import { ErrorHandler } from "./core/error_handler";
 import { GameState } from "./core/game_state";
@@ -98,6 +99,10 @@ export class Application {
         // Store the mouse position, or null if not available
         /** @type {Vector|null} */
         this.mousePosition = null;
+        // Device capabilities only determine initial visibility. Actual input
+        // takes precedence, including touch input on a convertible Chromebook.
+        this.lastInputMode = IS_MOBILE || (SUPPORT_TOUCH && window.matchMedia("(pointer: coarse)").matches)
+            ? "touch" : "keyboard-mouse";
 
         this.registerStates();
         this.registerEventListeners();
@@ -157,6 +162,30 @@ export class Application {
         window.addEventListener("beforeunload", this.onBeforeUnload.bind(this), true);
 
         document.addEventListener("visibilitychange", this.handleVisibilityChange.bind(this), false);
+
+        if (SUPPORT_TOUCH) {
+            // Pointer events distinguish real mouse movement from the legacy
+            // compatibility mouse events synthesized after a touch.
+            const trackPointer = event => {
+                if (event.pointerType === "touch" || event.pointerType === "pen") {
+                    if (event.type === "pointerdown") this.lastInputMode = "touch";
+                } else if (event.pointerType === "mouse" &&
+                    !event.sourceCapabilities?.firesTouchEvents &&
+                    (event.type === "pointerdown" || event.movementX || event.movementY)) {
+                    this.lastInputMode = "keyboard-mouse";
+                }
+            };
+            document.addEventListener("pointerdown", trackPointer, { capture: true, passive: true });
+            document.addEventListener("pointermove", trackPointer, { capture: true, passive: true });
+            document.addEventListener("touchstart", () => { this.lastInputMode = "touch"; }, { capture: true, passive: true });
+            document.addEventListener("keydown", event => {
+                // Typing a marker name on a mobile virtual keyboard is not
+                // a switch to keyboard-based game controls.
+                if (!event.isComposing && !event.target?.closest?.("input, textarea, [contenteditable=true]")) {
+                    this.lastInputMode = "keyboard-mouse";
+                }
+            }, true);
+        }
 
         // Track touches so we can update the focus appropriately
         document.addEventListener("touchstart", this.updateFocusAfterUserInteraction.bind(this), true);

@@ -18,6 +18,11 @@
     background: transparent;
     transition: transform 120ms ease-in-out;
     will-change: transform;
+    // Shared surface for building rows and the touch controls.
+    --building-toolbar-surface: #{rgba($ingameHudBg, 0.07)};
+    @include DarkThemeOverride {
+        --building-toolbar-surface: #{rgba(color.adjust($darkModeGameBackground, $lightness: -15%, $space: hsl), 0.95)};
+    }
 
     &:not(.visible) {
         transform: translateX(-50%) translateY(10rem);
@@ -33,14 +38,7 @@
 
         border-radius: $globalBorderRadius;
         padding: 0.2rem;
-        background-color: rgba($ingameHudBg, 0.07);
-
-        @include DarkThemeOverride {
-            background-color: rgba(
-                color.adjust($darkModeGameBackground, $lightness: -15%, $space: hsl),
-                0.95
-            );
-        }
+        background-color: var(--building-toolbar-surface);
 
         &.secondary {
             grid-row: 1 / 2;

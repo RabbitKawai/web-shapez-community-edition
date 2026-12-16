@@ -67,6 +67,10 @@
     pointer-events: none;
     touch-action: manipulation;
     max-width: 100%;
+    padding: 0.2rem;
+    box-sizing: border-box;
+    border-radius: $globalBorderRadius;
+    background-color: var(--building-toolbar-surface, rgba($ingameHudBg, 0.07));
 
     &[hidden] { display: none; }
     button {
@@ -75,13 +79,12 @@
         padding: 0.4rem 0.7rem;
         font-size: max(12px, 1.2rem);
         box-sizing: border-box;
-        background: #e6e8ed;
+        background: transparent;
         color: #535963;
-        border: 1px solid rgba(80, 89, 104, 0.16);
+        border: 0;
         border-radius: $globalBorderRadius;
         pointer-events: auto;
         @include DarkThemeOverride {
-            background: $darkModeControlsBackground;
             color: #ddd;
         }
     }
@@ -92,24 +95,23 @@
         align-items: center;
         justify-content: center;
         box-sizing: border-box;
-        background: #e6e8ed;
+        background: transparent;
         color: #535963;
-        border: 1px solid rgba(80, 89, 104, 0.16);
+        border: 0;
         border-radius: $globalBorderRadius;
         font-size: max(14px, 1.4rem);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
         @include DarkThemeOverride {
-            background: $darkModeControlsBackground;
             color: #ddd;
         }
     }
     button[aria-pressed="true"] {
-        outline: 2px solid #8b96a5;
-        background-color: #c4cad3;
+        outline: 1px solid rgba(83, 89, 99, 0.35);
+        background-color: rgba(30, 40, 90, 0.14);
         color: #39414d;
         @include DarkThemeOverride {
-            background: #666e7a;
+            background: rgba(255, 255, 255, 0.14);
             color: #fff;
         }
     }
@@ -129,6 +131,15 @@ body.touch-hud {
         max-width: min(15rem, 42vw);
         box-sizing: border-box;
         overflow: auto;
+    }
+    #ingame_HUD_Notifications {
+        bottom: var(--touch-bottom-clearance);
+        pointer-events: none;
+        max-width: calc(100vw - 2rem);
+        .notification {
+            box-sizing: border-box;
+            max-width: 100%;
+        }
     }
     #ingame_HUD_InteractiveTutorial .helperGif {
         width: 100%;

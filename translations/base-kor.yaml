@@ -213,12 +213,12 @@ dialogs:
             game files via Steam. <br><br> Error Message:"
 ingame:
     touchContext:
-        title: 이 위치에서 할 수 있는 작업
-        marker: 여기에 마커 추가
+        title: 작업
+        marker: 마커 추가
         editMarker: 마커 수정
         hub: 허브로 이동
-        pick: 이 위치의 건물 또는 자원 선택
-        select: 영역 선택 (다음 드래그)
+        pick: 건물 또는 자원 선택
+        select: 영역 선택
         selecting: 영역 선택
         cancelSelect: 영역 선택 모드 해제
         copy: 선택한 건물 복사
@@ -769,7 +769,7 @@ settings:
         uiScale:
             title: GUI 크기
             description:
-                메뉴, HUD 및 글자 크기를 기기의 기본 UI 크기 대비 60%에서 200%까지 변경합니다. 현재 브라우저에만 저장됩니다.
+                메뉴, HUD 및 글자 크기를 기기의 기본 UI 크기 대비 60%에서 200%까지 변경합니다.
             scales:
                 super_small: 매우 작게
                 small: 작게
