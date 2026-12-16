@@ -1,4 +1,4 @@
-import { clickDetectorGlobals } from "../core/click_detector";
+import { clickDetectorGlobals, isSyntheticTouchMouse } from "../core/click_detector";
 import { globalConfig, SUPPORT_TOUCH } from "../core/config";
 import { Logger } from "../core/logging";
 import { Rectangle } from "../core/rectangle";
@@ -57,6 +57,11 @@ export class Camera extends BasicSerializableObject {
         this.didMoveSinceTouchStart = false;
         this.currentlyPinching = false;
         this.lastPinchPositions = null;
+        this.pendingTouch = null;
+        this.touchGestureStarted = false;
+        this.touchGestureBlocked = false;
+        this.touchDeleteMode = false;
+        this.lastInputWasTouch = false;
 
         this.keyboardForce = new Vector();
 
@@ -87,6 +92,7 @@ export class Camera extends BasicSerializableObject {
         this.movePreHandler = /** @type {Signal<[Vector]>} */ (new Signal());
         // this.pinchPreHandler = /** @type {Signal<[Vector]>} */ (new Signal());
         this.upPostHandler = /** @type {Signal<[Vector]>} */ (new Signal());
+        this.touchGestureCanceled = new Signal();
 
         this.internalInitEvents();
         this.clampZoomLevel();
@@ -303,10 +309,10 @@ export class Camera extends BasicSerializableObject {
         this.eventListenerMouseUp = this.onMouseUp.bind(this);
 
         if (SUPPORT_TOUCH) {
-            this.root.canvas.addEventListener("touchstart", this.eventListenerTouchStart);
-            this.root.canvas.addEventListener("touchend", this.eventListenerTouchEnd);
-            this.root.canvas.addEventListener("touchcancel", this.eventListenerTouchEnd);
-            this.root.canvas.addEventListener("touchmove", this.eventListenerTouchMove);
+            this.root.canvas.addEventListener("touchstart", this.eventListenerTouchStart, { passive: false });
+            this.root.canvas.addEventListener("touchend", this.eventListenerTouchEnd, { passive: false });
+            this.root.canvas.addEventListener("touchcancel", this.eventListenerTouchEnd, { passive: false });
+            this.root.canvas.addEventListener("touchmove", this.eventListenerTouchMove, { passive: false });
         }
 
         this.root.canvas.addEventListener("wheel", this.eventListenerMousewheel);
@@ -418,10 +424,9 @@ export class Camera extends BasicSerializableObject {
      * Checks if the mouse event is too close after a touch event and thus
      * should get ignored
      */
-    checkPreventDoubleMouse() {
-        if (performance.now() - clickDetectorGlobals.lastTouchTime < 1000.0) {
-            return false;
-        }
+    checkPreventDoubleMouse(event) {
+        if (isSyntheticTouchMouse(event)) return false;
+        this.lastInputWasTouch = false;
         return true;
     }
 
@@ -435,7 +440,7 @@ export class Camera extends BasicSerializableObject {
             // event.stopPropagation();
         }
 
-        if (!this.checkPreventDoubleMouse()) {
+        if (!this.checkPreventDoubleMouse(event)) {
             return;
         }
 
@@ -460,7 +465,7 @@ export class Camera extends BasicSerializableObject {
             // event.stopPropagation();
         }
 
-        if (!this.checkPreventDoubleMouse()) {
+        if (!this.checkPreventDoubleMouse(event)) {
             return;
         }
 
@@ -486,7 +491,7 @@ export class Camera extends BasicSerializableObject {
             }
         }
 
-        if (!this.checkPreventDoubleMouse()) {
+        if (!this.checkPreventDoubleMouse(event)) {
             return;
         }
 
@@ -535,132 +540,116 @@ export class Camera extends BasicSerializableObject {
      * @param {TouchEvent} event
      */
     onTouchStart(event) {
-        if (event.cancelable) {
-            event.preventDefault();
-            // event.stopPropagation();
-        }
-
+        if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
+        this.lastInputWasTouch = true;
         this.touchPostMoveVelocity = new Vector(0, 0);
 
-        if (event.touches.length === 1) {
+        if (event.touches.length === 1 && !this.touchGestureBlocked) {
             const touch = event.touches[0];
-            this.combinedSingleTouchStartHandler(touch.clientX, touch.clientY);
-        } else if (event.touches.length === 2) {
-            // if (this.pinchPreHandler.dispatch() === STOP_PROPAGATION) {
-            //     // Something prevented pinching
-            //     return false;
-            // }
-
-            const touch1 = event.touches[0];
-            const touch2 = event.touches[1];
-            this.currentlyMoving = false;
-            this.currentlyPinching = true;
-            this.lastPinchPositions = [
-                new Vector(touch1.clientX, touch1.clientY),
-                new Vector(touch2.clientX, touch2.clientY),
-            ];
+            this.pendingTouch = new Vector(touch.clientX, touch.clientY);
+            this.root.app.mousePosition = this.pendingTouch;
+            this.touchGestureStarted = false;
+        } else if (event.touches.length >= 2) {
+            // Do not treat a pinch as a building placement or a selection completion.
+            this.cancelTouchDrag();
+            this.touchGestureBlocked = true;
+            if (event.touches.length === 2) {
+                this.currentlyPinching = true;
+                this.lastPinchPositions = Array.from(event.touches, touch => new Vector(touch.clientX, touch.clientY));
+            }
         }
         return false;
     }
 
-    /**
-     * Touch move handler
-     * @param {TouchEvent} event
-     */
+    cancelTouchDrag() {
+        this.pendingTouch = null;
+        this.touchGestureStarted = false;
+        this.currentlyMoving = false;
+        this.currentlyPinching = false;
+        this.lastMovingPosition = null;
+        this.lastMovingPositionLastTick = null;
+        this.lastPinchPositions = null;
+        this.didMoveSinceTouchStart = false;
+        this.touchPostMoveVelocity = new Vector(0, 0);
+        this.touchGestureCanceled.dispatch();
+    }
+
     onTouchMove(event) {
-        if (event.cancelable) {
-            event.preventDefault();
-            // event.stopPropagation();
-        }
-
+        if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
+        this.lastInputWasTouch = true;
 
-        if (event.touches.length === 1) {
+        if (event.touches.length === 1 && !this.touchGestureBlocked) {
             const touch = event.touches[0];
-            this.combinedSingleTouchMoveHandler(touch.clientX, touch.clientY);
-        } else if (event.touches.length === 2) {
-            if (this.currentlyPinching) {
-                const touch1 = event.touches[0];
-                const touch2 = event.touches[1];
-
-                const newPinchPositions = [
-                    new Vector(touch1.clientX, touch1.clientY),
-                    new Vector(touch2.clientX, touch2.clientY),
-                ];
-
-                // Get distance of taps last time and now
-                const lastDistance = this.lastPinchPositions[0].distance(this.lastPinchPositions[1]);
-                const thisDistance = newPinchPositions[0].distance(newPinchPositions[1]);
-
-                // IMPORTANT to do math max here to avoid NaN and causing an invalid zoom level
-                const difference = thisDistance / Math.max(0.001, lastDistance);
-
-                // Find old center of zoom
-                const oldCenter = this.lastPinchPositions[0].centerPoint(this.lastPinchPositions[1]);
-
-                // Find new center of zoom
-                let center = newPinchPositions[0].centerPoint(newPinchPositions[1]);
-
-                // Compute movement
-                const movement = oldCenter.sub(center);
-                this.center.x += movement.x / this.zoomLevel;
-                this.center.y += movement.y / this.zoomLevel;
-
-                // Compute zoom
-                center = center.sub(new Vector(this.root.gameWidth / 2, this.root.gameHeight / 2));
-
-                // Apply zoom
-                assert(
-                    Number.isFinite(difference),
-                    "Invalid pinch difference: " +
-                        difference +
-                        "(last=" +
-                        lastDistance +
-                        ", new = " +
-                        thisDistance +
-                        ")"
-                );
-                this.zoomLevel *= difference;
-
-                // Stick to pivot point
-                const correcture = center.multiplyScalar(difference - 1).divideScalar(this.zoomLevel);
-
-                this.center = this.center.add(correcture);
-                this.lastPinchPositions = newPinchPositions;
-                this.userInteraction.dispatch(USER_INTERACT_MOVE);
-
-                // Since we zoomed, abort any programmed zooming
-                if (this.desiredZoom) {
-                    this.desiredZoom = null;
+            const pos = new Vector(touch.clientX, touch.clientY);
+            this.root.app.mousePosition = pos;
+            if (this.pendingTouch && !this.touchGestureStarted && this.pendingTouch.distanceSquare(pos) >= 36) {
+                this.touchGestureStarted = true;
+                if (this.touchDeleteMode) {
+                    // Drag to pan even in erase mode. Only a tap deletes.
+                    this.currentlyMoving = true;
+                    this.lastMovingPosition = this.pendingTouch;
+                    this.lastMovingPositionLastTick = null;
+                    this.numTicksStandingStill = 0;
+                } else {
+                    this.combinedSingleTouchStartHandler(this.pendingTouch.x, this.pendingTouch.y);
                 }
             }
+            if (this.touchGestureStarted) this.combinedSingleTouchMoveHandler(pos.x, pos.y);
+        } else if (event.touches.length === 2 && this.currentlyPinching && this.lastPinchPositions) {
+            const positions = Array.from(event.touches, touch => new Vector(touch.clientX, touch.clientY));
+            const oldDistance = this.lastPinchPositions[0].distance(this.lastPinchPositions[1]);
+            const newDistance = positions[0].distance(positions[1]);
+            const oldMidpoint = this.lastPinchPositions[0].centerPoint(this.lastPinchPositions[1]);
+            const newMidpoint = positions[0].centerPoint(positions[1]);
+            if (oldDistance > 0.001 && newDistance > 0.001) {
+                const anchor = this.screenToWorld(oldMidpoint);
+                this.desiredZoom = null;
+                this.desiredCenter = null;
+                this.zoomLevel *= newDistance / oldDistance;
+                this.clampZoomLevel();
+                // Use the clamped zoom for the anchor correction to avoid jumps at limits.
+                const newWorldPoint = this.screenToWorld(newMidpoint);
+                this.center = this.center.add(anchor.sub(newWorldPoint));
+                this.userInteraction.dispatch(USER_INTERACT_MOVE);
+            }
+            this.lastPinchPositions = positions;
         }
 
-        // Clamp everything afterwards
         this.clampZoomLevel();
+        this.clampToBounds();
         return false;
     }
 
-    /**
-     * Touch end and cancel handler
-     * @param {TouchEvent=} event
-     */
     onTouchEnd(event) {
-        if (event) {
-            if (event.cancelable) {
-                event.preventDefault();
-                // event.stopPropagation();
-            }
-        }
-
+        if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
-        if (event.changedTouches.length === 0) {
-            logger.warn("Touch end without changed touches");
+        this.lastInputWasTouch = true;
+        const remaining = event.touches.length;
+        const touch = event.changedTouches[0];
+
+        if (event.type === "touchcancel" || !touch || this.touchGestureBlocked || remaining > 0) {
+            this.cancelTouchDrag();
+            this.touchGestureBlocked = remaining > 0;
+            return false;
         }
 
-        const touch = event.changedTouches[0];
-        this.combinedSingleTouchStopHandler(touch.clientX, touch.clientY);
+        if (this.pendingTouch) {
+            const pos = new Vector(touch.clientX, touch.clientY);
+            this.root.app.mousePosition = pos;
+            if (!this.touchGestureStarted) {
+                if (this.touchDeleteMode) {
+                    this.downPreHandler.dispatch(pos, enumMouseButton.right);
+                } else {
+                    this.combinedSingleTouchStartHandler(pos.x, pos.y);
+                }
+            }
+            this.combinedSingleTouchStopHandler(pos.x, pos.y);
+        }
+        this.pendingTouch = null;
+        this.touchGestureStarted = false;
+        this.touchGestureBlocked = false;
         return false;
     }
 
@@ -872,7 +861,7 @@ export class Camera extends BasicSerializableObject {
      * @param {number} dt
      */
     internalUpdateMousePanning(now, dt) {
-        if (!this.root.app.focused) {
+        if (this.lastInputWasTouch || !this.root.app.focused) {
             return;
         }
 

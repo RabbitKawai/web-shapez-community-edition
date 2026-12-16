@@ -212,6 +212,11 @@ dialogs:
             game - If that does not help, try reinstalling and verifying the
             game files via Steam. <br><br> Error Message:"
 ingame:
+    touchControls:
+        rotate: 회전
+        cancel: 취소
+        erase: 철거
+        menu: 메뉴
     keybindingsOverlay:
         moveMap: 이동
         selectBuildings: 영역 선택

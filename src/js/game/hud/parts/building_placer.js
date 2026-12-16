@@ -1,6 +1,6 @@
 import { makeOffscreenBuffer } from "../../../core/buffer_utils";
 import { ClickDetector } from "../../../core/click_detector";
-import { globalConfig } from "../../../core/config";
+import { globalConfig, SUPPORT_TOUCH } from "../../../core/config";
 import { DrawParameters } from "../../../core/draw_parameters";
 import { drawRotatedSprite } from "../../../core/draw_utils";
 import { Loader } from "../../../core/loader";
@@ -46,10 +46,57 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
         const compact = this.root.app.settings.getAllSettings().compactBuildingInfo;
         this.element.classList.toggle("compact", compact);
         this.variantsElement.classList.toggle("compact", compact);
+
+        if (SUPPORT_TOUCH) {
+            this.touchControls = makeDiv(parent, "ingame_HUD_TouchControls");
+            const actions = [
+                ["rotate", T.ingame.touchControls.rotate, () => this.tryRotate()],
+                ["cancel", T.ingame.touchControls.cancel, () => {
+                    this.abortPlacement();
+                    this.abortDragging();
+                    this.root.camera.touchDeleteMode = false;
+                    this.syncTouchDeleteMode();
+                }],
+                ["erase", T.ingame.touchControls.erase, () => {
+                    this.abortPlacement();
+                    this.abortDragging();
+                    this.root.camera.touchDeleteMode = !this.root.camera.touchDeleteMode;
+                    this.syncTouchDeleteMode();
+                }],
+                ["menu", T.ingame.touchControls.menu, () => {
+                    this.root.camera.touchDeleteMode = false;
+                    this.syncTouchDeleteMode();
+                    this.root.hud.parts.settingsMenu.show();
+                }]
+            ];
+            for (const [id, label, action] of actions) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "styledButton touch-" + id;
+                button.textContent = label;
+                this.touchControls.appendChild(button);
+                this.trackClicks(button, action, { consumeEvents: true });
+                if (id === "erase") this.touchEraseButton = button;
+            }
+            this.syncTouchDeleteMode();
+        }
+    }
+
+    syncTouchDeleteMode() {
+        if (!this.touchEraseButton) return;
+        this.touchEraseButton.setAttribute("aria-pressed", String(this.root.camera.touchDeleteMode));
     }
 
     initialize() {
         super.initialize();
+        if (this.touchControls) {
+            this.root.hud.signals.selectedPlacementBuildingChanged.add(building => {
+                if (building) {
+                    this.root.camera.touchDeleteMode = false;
+                    this.syncTouchDeleteMode();
+                }
+            }, this);
+        }
 
         // Bind to signals
         this.signals.variantChanged.add(this.rerenderVariants, this);
@@ -158,6 +205,7 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
     cleanup() {
         super.cleanup();
         this.cleanupVariantClickDetectors();
+        if (this.touchControls) this.touchControls.remove();
     }
 
     /**
@@ -236,6 +284,14 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
      *
      * @param {DrawParameters} parameters
      */
+    update() {
+        super.update();
+        if (this.touchControls) {
+            const hidden = this.root.hud.hasBlockingOverlayOpen();
+            if (this.touchControls.hidden !== hidden) this.touchControls.hidden = hidden;
+        }
+    }
+
     draw(parameters) {
         if (this.root.camera.getIsMapOverlayActive()) {
             // Dont allow placing in overview mode

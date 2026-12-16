@@ -35,6 +35,7 @@
     }
 
     #ingame_Canvas {
+        touch-action: none;
         position: absolute;
         top: 0;
         left: 0;
@@ -55,3 +56,32 @@
         }
     }
 }
+
+
+#ingame_HUD_TouchControls {
+    position: fixed;
+    left: max(8px, env(safe-area-inset-left));
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    z-index: 30;
+    pointer-events: auto;
+    touch-action: manipulation;
+
+    &[hidden] { display: none; }
+    button {
+        min-height: 40px;
+        min-width: 52px;
+        padding: 4px 8px;
+        font-size: 12px;
+        pointer-events: auto;
+    }
+    button[aria-pressed="true"] {
+        outline: 2px solid #e3a13d;
+        background-color: #9b6029;
+        color: white;
+    }
+}
+body.uiHidden #ingame_HUD_TouchControls { display: none; }

@@ -32,6 +32,10 @@ export class HUDMassSelector extends BaseHUDPart {
         this.root.camera.downPreHandler.add(this.onMouseDown, this);
         this.root.camera.movePreHandler.add(this.onMouseMove, this);
         this.root.camera.upPostHandler.add(this.onMouseUp, this);
+        this.root.camera.touchGestureCanceled.add(() => {
+            this.currentSelectionStartWorld = null;
+            this.currentSelectionEnd = null;
+        }, this);
 
         this.root.keyMapper.getBinding(KEYMAPPINGS.general.back).addToTop(this.onBack, this);
         this.root.keyMapper

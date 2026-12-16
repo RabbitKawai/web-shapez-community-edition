@@ -27,6 +27,13 @@ export let clickDetectorGlobals = {
     lastTouchTime: -1000,
 };
 
+// Chromium identifies compatibility mouse events synthesized from touch. On other
+// engines retain the short time-based fallback to avoid duplicate activation.
+export function isSyntheticTouchMouse(event) {
+    if (event?.sourceCapabilities) return event.sourceCapabilities.firesTouchEvents === true;
+    return performance.now() - clickDetectorGlobals.lastTouchTime < 500;
+}
+
 /**
  * Click detector creation payload typehints
  * @typedef {{
@@ -134,8 +141,8 @@ export class ClickDetector {
                 this.element.removeEventListener("touchcancel", this.handlerTouchCancel, options);
             }
 
-            this.element.removeEventListener("mouseup", this.handlerTouchStart, options);
-            this.element.removeEventListener("mousedown", this.handlerTouchEnd, options);
+            this.element.removeEventListener("mousedown", this.handlerTouchStart, options);
+            this.element.removeEventListener("mouseup", this.handlerTouchEnd, options);
             this.element.removeEventListener("mouseout", this.handlerTouchCancel, options);
 
             if (this.captureTouchmove) {
@@ -149,7 +156,12 @@ export class ClickDetector {
                 this.element.removeEventListener("click", this.handlerPreventClick, options);
             }
 
+            this.cancelOngoingEvents();
             this.click.removeAll();
+            this.rightClick.removeAll();
+            this.touchstartSimple.removeAll();
+            this.touchmoveSimple.removeAll();
+            this.touchendSimple.removeAll();
             this.touchstart.removeAll();
             this.touchmove.removeAll();
             this.touchend.removeAll();
@@ -256,12 +268,13 @@ export class ClickDetector {
 
             // console.log("Got touches", event.targetTouches.length, "vs", expectedRemainingTouches);
             if (event.targetTouches.length !== expectedRemainingTouches) {
+                this.cancelOngoingEvents();
                 return false;
             }
         }
 
         if (event instanceof MouseEvent) {
-            if (performance.now() - clickDetectorGlobals.lastTouchTime < 1000.0) {
+            if (isSyntheticTouchMouse(event)) {
                 return false;
             }
         }
