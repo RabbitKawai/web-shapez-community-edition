@@ -303,11 +303,10 @@ async function savedFiles(page) {
             const belt = toolbar.locator('[data-id="belt"].unlocked .icon');
             await belt.tap({ timeout: 15000 });
             const direction = controls.locator(".touch-direction");
-            const before = await direction.getAttribute("data-rotation");
-            assert.notEqual(before, "");
+            await mobilePage.waitForFunction(() => /^(0|90|180|270)$/.test(document.querySelector(".touch-direction")?.dataset.rotation || ""), null, { timeout: 15000 });
+            const before = Number(await direction.getAttribute("data-rotation"));
             await controls.locator(".touch-rotate").tap({ timeout: 15000 });
-            await mobilePage.waitForFunction(previous => document.querySelector(".touch-direction").dataset.rotation !== previous, before, { timeout: 15000 });
-            assert.equal(Number(await direction.getAttribute("data-rotation")), (Number(before) + 90) % 360);
+            await mobilePage.waitForFunction(expected => document.querySelector(".touch-direction")?.dataset.rotation === String(expected), (before + 90) % 360, { timeout: 15000 });
             await erase.tap({ timeout: 15000 });
             assert.equal(await erase.getAttribute("aria-pressed"), "true");
             await erase.tap({ timeout: 15000 });

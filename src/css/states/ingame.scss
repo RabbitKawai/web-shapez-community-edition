@@ -116,3 +116,34 @@
 }
 body.uiHidden #ingame_HUD_TouchControls { display: none; }
 
+
+// Reserve the measured height of the active bottom toolbar. No per-frame
+// layout queries; the observer updates only when the toolbar changes size.
+body.touch-hud {
+    --touch-bottom-clearance: calc(max(var(--touch-toolbar-height, 0px), 6rem) + 1.6rem);
+    #ingame_HUD_InteractiveTutorial,
+    #ingame_HUD_TutorialHints:not(.enlarged),
+    #ingame_HUD_Waypoints_Hint {
+        bottom: var(--touch-bottom-clearance);
+        max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 1rem));
+        max-width: min(15rem, 42vw);
+        box-sizing: border-box;
+        overflow: auto;
+    }
+    #ingame_HUD_InteractiveTutorial .helperGif {
+        width: 100%;
+        height: min(12rem, 22dvh);
+        flex-shrink: 0;
+        background-size: contain;
+    }
+    #ingame_HUD_PlacementHints,
+    #ingame_HUD_PlacerVariants,
+    #ingame_HUD_PinnedShapes {
+        max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 6rem));
+        overflow-y: auto;
+    }
+    #ingame_HUD_PlacerVariants { top: min(20rem, 28dvh); }
+    #ingame_HUD_PlacerVariants.compact { top: min(15rem, 28dvh); }
+    #ingame_HUD_PinnedShapes { top: min(15rem, 30dvh); }
+    .touch-direction { padding: 0 0.4rem; }
+}

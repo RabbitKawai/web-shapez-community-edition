@@ -386,6 +386,22 @@ dialogs:
             Error Message:
 
 ingame:
+    touchContext:
+        title: Actions at this location
+        marker: Add marker here
+        editMarker: Edit marker
+        hub: Return to hub
+        pick: Pick building or resource here
+        select: Select area (drag next)
+        selecting: Select area
+        cancelSelect: Cancel area selection mode
+        copy: Copy selected buildings
+        cut: Cut selected buildings
+        delete: Delete selected buildings
+        clearBelts: Clear selected belts and buildings
+        clearSelection: Clear selection
+        paste: Paste last blueprint
+        layer: Switch building / wires layer
     touchControls:
         rotate: Rotate
         cancel: Cancel

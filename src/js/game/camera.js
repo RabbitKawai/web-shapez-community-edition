@@ -58,6 +58,7 @@ export class Camera extends BasicSerializableObject {
         this.currentlyPinching = false;
         this.lastPinchPositions = null;
         this.pendingTouch = null;
+        this.touchContextTimer = null;
         this.touchGestureStarted = false;
         this.touchGestureBlocked = false;
         this.touchPlacementSelection = null;
@@ -328,6 +329,7 @@ export class Camera extends BasicSerializableObject {
      * Cleans up all event listeners
      */
     cleanup() {
+        this.clearTouchContextTimer();
         if (SUPPORT_TOUCH) {
             this.root.canvas.removeEventListener("touchstart", this.eventListenerTouchStart);
             this.root.canvas.removeEventListener("touchend", this.eventListenerTouchEnd);
@@ -547,6 +549,33 @@ export class Camera extends BasicSerializableObject {
             parts?.blueprintPlacer?.currentBlueprint?.get() || null;
     }
 
+    clearTouchContextTimer() {
+        if (this.touchContextTimer != null) {
+            clearTimeout(this.touchContextTimer);
+            this.touchContextTimer = null;
+        }
+    }
+
+    scheduleTouchContextMenu() {
+        this.clearTouchContextTimer();
+        const placer = this.root.hud?.parts?.buildingPlacer;
+        if (!placer?.openTouchContextMenu || this.touchDeleteMode ||
+            this.getTouchPlacementSelection() || this.root.hud.hasBlockingOverlayOpen()) return;
+        const start = this.pendingTouch;
+        this.touchContextTimer = setTimeout(() => {
+            this.touchContextTimer = null;
+            if (this.pendingTouch !== start || this.touchGestureStarted || this.touchGestureBlocked ||
+                this.touchDeleteMode || this.getTouchPlacementSelection() ||
+                this.root.hud.hasBlockingOverlayOpen()) return;
+            const worldPos = this.screenToWorld(start);
+            // Consume the entire touch sequence; lifting this finger must not
+            // pan, select a building or activate a waypoint beneath the menu.
+            this.cancelTouchDrag();
+            this.touchGestureBlocked = true;
+            placer.openTouchContextMenu(start, worldPos);
+        }, 550);
+    }
+
     onTouchStart(event) {
         if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
@@ -564,6 +593,7 @@ export class Camera extends BasicSerializableObject {
             this.touchContinuousMode = !this.root.hud?.hasBlockingOverlayOpen() && !this.getIsMapOverlayActive()
                 ? (this.touchDeleteMode ? "erase" : this.touchPlacementSelection?.getId?.() === "belt" ? "belt" : null)
                 : null;
+            this.scheduleTouchContextMenu();
         } else if (event.touches.length >= 2) {
             // Do not treat a pinch as a building placement or a selection completion.
             this.cancelTouchDrag();
@@ -577,6 +607,7 @@ export class Camera extends BasicSerializableObject {
     }
 
     cancelTouchDrag() {
+        this.clearTouchContextTimer();
         this.pendingTouch = null;
         this.touchPlacementSelection = null;
         this.touchContinuousMode = null;
@@ -617,6 +648,9 @@ export class Camera extends BasicSerializableObject {
         if (event.touches.length === 1 && !this.touchGestureBlocked) {
             const touch = event.touches[0];
             const pos = new Vector(touch.clientX, touch.clientY);
+            if (this.pendingTouch && this.pendingTouch.distanceSquare(pos) >= 36) {
+                this.clearTouchContextTimer();
+            }
             this.root.app.mousePosition = pos;
             if (this.touchContinuousMode) {
                 if (!this.canContinueTouchEditing()) {
@@ -664,6 +698,7 @@ export class Camera extends BasicSerializableObject {
     }
 
     onTouchEnd(event) {
+        this.clearTouchContextTimer();
         if (event.cancelable) event.preventDefault();
         clickDetectorGlobals.lastTouchTime = performance.now();
         this.lastInputWasTouch = true;
@@ -721,6 +756,9 @@ export class Camera extends BasicSerializableObject {
      */
     combinedSingleTouchStartHandler(x, y) {
         const pos = new Vector(x, y);
+        const selector = this.root.hud?.parts?.massSelector;
+        if (this.lastInputWasTouch && selector?.touchSelectionMode &&
+            selector.onMouseDown(pos, enumMouseButton.left) === STOP_PROPAGATION) return;
         if (this.downPreHandler.dispatch(pos, enumMouseButton.left) === STOP_PROPAGATION) {
             // Somebody else captured it
             return;
