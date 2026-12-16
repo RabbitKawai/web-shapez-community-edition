@@ -106,10 +106,13 @@ async function savedFiles(page) {
             await puzzlePage.goto(url);
             await puzzlePage.locator(".playButton").waitFor({ state: "visible", timeout });
             await puzzlePage.locator(".puzzleDlcPlayButton").click({ timeout });
-            await puzzlePage.locator(".dialogInner button.bad:not(.timedButton)").click({ timeout });
+            const recommendation = puzzlePage.locator(".dialogInner").filter({ has: puzzlePage.locator("h1.title", { hasText: "Recommendation" }) });
+            await recommendation.locator("button.bad:not(.timedButton)").click({ timeout });
+            console.log("PASS: Puzzle DLC recommendation confirmed");
             const login = puzzlePage.locator(".dialogInner").filter({ hasText: "API Login" });
             await login.locator(".buttons button").first().click({ timeout });
-            await puzzlePage.locator(".dialogInner button.bad").click({ timeout });
+            console.log("PASS: API login canceled");
+            await puzzlePage.locator("#state_LoginState .dialogInner button.bad").click({ timeout });
             await puzzlePage.locator("#state_PuzzleMenuState .offlineNotice").waitFor({ state: "visible", timeout });
             await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").waitFor({ state: "visible", timeout });
             assert.equal(await puzzlePage.locator("#state_PuzzleMenuState button.loadPuzzle").count(), 0);
@@ -119,7 +122,7 @@ async function savedFiles(page) {
             await puzzlePage.screenshot({ path: "web-test-results/puzzle-offline.png" });
             console.log("PASS: Puzzle DLC offline menu after canceling API login");
             await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").click({ timeout });
-            await gameStart(puzzlePage, ".dialogInner button.bad");
+            await gameStart(puzzlePage, "#state_PuzzleMenuState .dialogInner button.bad");
             assert.deepEqual(puzzleErrors, []);
             assert.equal(await puzzlePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
             await puzzlePage.screenshot({ path: "web-test-results/puzzle-editor.png" });

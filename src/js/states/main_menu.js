@@ -219,7 +219,7 @@ export class MainMenuState extends GameState {
             ".githubLink": () => {
                 this.app.platformWrapper.openExternalLink(THIRDPARTY_URLS.github);
             },
-            ".puzzleDlcPlayButton": this.onPuzzleModeButtonClicked,
+            ".puzzleDlcPlayButton": () => this.onPuzzleModeButtonClicked(),
             ".editMods": this.onModsClicked,
         };
 
