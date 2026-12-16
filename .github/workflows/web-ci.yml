@@ -2,10 +2,15 @@ name: Web port CI
 
 on:
   push:
-    branches: [web-port]
+    branches: [web-port, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_pages:
+        description: 'Publish verified build to GitHub Pages (main branch only)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,8 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
@@ -36,12 +41,6 @@ jobs:
           test -s build/bundle.js
           test -s build/main.css
           test -s build/res/sounds/sfx.mp3
-      - name: Upload web build
-        uses: actions/upload-artifact@v4
-        with:
-          name: shapez-ce-web
-          path: build/
-          if-no-files-found: error
       - name: Install browser test tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright
@@ -57,21 +56,44 @@ jobs:
             if curl -fsS http://127.0.0.1:8080/shapez/ >/dev/null; then break; fi
             sleep 1
           done
-          node --input-type=commonjs <<'JS'
-          const { chromium } = require(process.env.RUNNER_TEMP + '/web-smoke/node_modules/playwright');
-          (async () => {
-            const browser = await chromium.launch({headless: true});
-            try {
-              const page = await browser.newPage();
-              const errors = [];
-              page.on('pageerror', error => { errors.push(String(error)); console.error(error); });
-              page.on('console', message => { if (message.type() === 'error') console.error(message.text()); });
-              await page.goto('http://127.0.0.1:8080/shapez/');
-              await page.locator('.playButton, .newGameButton').first().waitFor({state:'visible',timeout:120000});
-              if (errors.length) throw new Error(errors.join('\n'));
-              console.log('Main menu reached without uncaught exceptions');
-            } finally {
-              await browser.close();
-            }
-          })().catch(error => { console.error(error); process.exitCode = 1; });
-          JS
+          mkdir -p web-test-results
+          node scripts/web-smoke.cjs
+      - name: Upload browser test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: web-test-results/
+          if-no-files-found: ignore
+      - name: Upload verified web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: shapez-ce-web
+          path: build/
+          if-no-files-found: error
+      - name: Prepare Pages artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
+        run: |
+          cp LICENSE build/LICENSE
+          touch build/.nojekyll
+          git archive --format=zip --output=build/source.zip HEAD
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/
+
+  deploy-pages:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages && github.ref == 'refs/heads/main'
+    needs: build-web
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified build
+        id: deployment
+        uses: actions/deploy-pages@v4
