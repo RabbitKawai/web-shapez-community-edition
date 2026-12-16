@@ -1,6 +1,6 @@
 import { globalConfig } from "./config";
 import { Logger } from "./logging";
-import { isLowSpecMode } from "./web_performance";
+import { isCanvasCacheLimited } from "./web_performance";
 import { fastArrayDelete } from "./utils";
 
 const logger = new Logger("buffer_utils");
@@ -66,7 +66,7 @@ export function getBufferStats() {
  */
 export function clearBufferBacklog() {
     // Bound total cached pixel memory, not merely the count in each size bucket.
-    const budget = (isLowSpecMode() ? 16 : 64) * 1024 * 1024;
+    const budget = (isCanvasCacheLimited() ? 16 : 64) * 1024 * 1024;
     freeCanvasBuckets.forEach((bucket, key) => {
         while (bucket.length > 64 || (bucket.length && stats.backlogVramUsage > budget)) {
             const entry = bucket.pop();

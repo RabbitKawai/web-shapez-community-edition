@@ -1191,8 +1191,17 @@ settings:
                 a building.
 
         lowSpecMode:
-            title: Low-spec mode
-            description: Limits game rendering resolution and unused canvas memory, and disables the animated menu background. This preference is saved only in this browser. Changes apply when returning to the game or main menu.
+            title: Low-spec preset
+            description: Toggles all three options below. The switch is checked only when all three are enabled. Individual options can be changed independently.
+        limitRenderResolution:
+            title: Limit rendering resolution
+            description: Caps the game canvas at approximately 1280 x 800 pixels without changing the game simulation or UI size.
+        limitCanvasCache:
+            title: Reduce canvas cache memory
+            description: Limits unused canvas buffers to 16 MiB instead of 64 MiB. Does not limit the memory required by active game objects.
+        disableMenuAnimation:
+            title: Disable animated menu background
+            description: Removes the background video from the main menu. Changes apply when returning to the menu.
 
         lowQualityTextures:
             title: Low quality textures (Ugly)

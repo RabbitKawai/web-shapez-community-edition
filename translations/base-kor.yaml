@@ -856,8 +856,17 @@ settings:
                 기본적으로 활성화되어 있으며, 배치할 건물을 선택한 상태에서 마우스 우클릭 시 커서를 지웁니다. 비활성화할 경우, 건물을
                 커서에 선택한 채로 우클릭하면 바로 건물을 삭제할 수 있습니다.
         lowSpecMode:
-            title: 저사양 모드
-            description: 게임 렌더링 해상도와 미사용 캔버스 캐시를 제한하고 메뉴 배경 동영상을 끕니다. 현재 브라우저에만 저장되며 게임 또는 메인 메뉴로 돌아갈 때 적용됩니다.
+            title: 저사양 프리셋
+            description: 아래 세 옵션을 일괄 변경합니다. 세 옵션이 모두 활성화된 경우에만 체크되며 각 옵션을 개별적으로 조절할 수 있습니다.
+        limitRenderResolution:
+            title: 렌더링 해상도 제한
+            description: 게임 화면의 내부 해상도를 약 1280 x 800 픽셀 이내로 제한합니다. 게임 시뮬레이션과 UI 크기는 유지됩니다.
+        limitCanvasCache:
+            title: 캔버스 캐시 절약
+            description: 미사용 캔버스 버퍼 캐시를 64 MiB 대신 16 MiB로 제한합니다. 사용 중인 게임 객체의 메모리는 제한하지 않습니다.
+        disableMenuAnimation:
+            title: 메뉴 배경 애니메이션 끄기
+            description: 메인 메뉴의 배경 동영상을 제거합니다. 메인 메뉴로 돌아갈 때 적용됩니다.
 
         lowQualityTextures:
             title: 저품질 텍스처 (못생김)

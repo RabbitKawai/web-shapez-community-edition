@@ -1,6 +1,6 @@
 import { globalConfig, THIRDPARTY_URLS } from "../core/config";
 import { GameState } from "../core/game_state";
-import { isLowSpecMode } from "../core/web_performance";
+import { isMenuAnimationDisabled } from "../core/web_performance";
 import { DialogWithForm } from "../core/modal_dialog_elements";
 import { FormElementInput } from "../core/modal_dialog_forms";
 import {
@@ -38,7 +38,7 @@ export class MainMenuState extends GameState {
                 ${this.app.platformWrapper.getSupportsAppExit() ? '<button class="exitAppButton" aria-label="Exit App"></button>' : ""}
             </div>
 
-            ${isLowSpecMode() ? "" : `<video autoplay muted loop class="fullscreenBackgroundVideo">
+            ${isMenuAnimationDisabled() ? "" : `<video autoplay muted loop class="fullscreenBackgroundVideo">
                 <source src="res/bg_render.webm" type="video/webm">
             </video>`}
 

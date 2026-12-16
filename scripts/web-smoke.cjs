@@ -180,6 +180,30 @@ async function savedFiles(page) {
             await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
             assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
             await toggleProfile(false, true);
+            // Override just the menu video without changing the render or cache options.
+            await lowPage.locator(".settingsButton").click({ timeout });
+            await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
+            const checked = key => lowPage.locator('[data-setting="' + key + '"]').evaluate(e => e.classList.contains("checked"));
+            const customSaved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+            await lowPage.locator('[data-setting="disableMenuAnimation"]').click({ timeout });
+            await customSaved;
+            assert.equal(await checked("lowSpecMode"), false);
+            assert.equal(await checked("limitRenderResolution"), true);
+            assert.equal(await checked("limitCanvasCache"), true);
+            assert.equal(await checked("disableMenuAnimation"), false);
+            await lowPage.reload();
+            await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 1);
+            await lowPage.locator(".settingsButton").click({ timeout });
+            await lowPage.locator('[data-category-btn="performance"]').click({ timeout });
+            assert.equal(await checked("limitRenderResolution"), true);
+            assert.equal(await checked("limitCanvasCache"), true);
+            assert.equal(await checked("disableMenuAnimation"), false);
+            const restoreSaved = lowPage.waitForEvent("console", { predicate: m => m.text().includes("Wrote app_settings.bin"), timeout });
+            await lowPage.locator('[data-setting="lowSpecMode"]').click({ timeout });
+            await restoreSaved;
+            await lowPage.locator("#state_SettingsState .backButton").click({ timeout });
+            console.log("PASS: independent performance options persist and preset updates all options");
             await lowPage.reload();
             await lowPage.locator(".playButton").waitFor({ state: "visible", timeout });
             assert.equal(await lowPage.locator(".fullscreenBackgroundVideo").count(), 0);
@@ -206,6 +230,32 @@ async function savedFiles(page) {
             console.log("PASS: low-spec resize and save/resume");
         } finally {
             await lowSpec.close();
+        }
+
+        const highSpec = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+        try {
+            await highSpec.addInitScript(() => {
+                Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 8 });
+                Object.defineProperty(navigator, "deviceMemory", { get: () => 8 });
+            });
+            const highPage = await highSpec.newPage();
+            const highErrors = [];
+            highPage.on("pageerror", error => highErrors.push(String(error)));
+            await highPage.goto(url);
+            await highPage.locator(".playButton").waitFor({ state: "visible", timeout });
+            assert.equal(await highPage.locator(".fullscreenBackgroundVideo").count(), 1);
+            await highPage.locator(".settingsButton").click({ timeout });
+            await highPage.locator('[data-category-btn="performance"]').click({ timeout });
+            for (const key of ["lowSpecMode", "limitRenderResolution", "limitCanvasCache", "disableMenuAnimation"]) {
+                assert.equal(await highPage.locator('[data-setting="' + key + '"]').evaluate(e => e.classList.contains("checked")), false);
+            }
+            await highPage.locator("#state_SettingsState .backButton").click({ timeout });
+            await gameStart(highPage, ".playButton");
+            assert(await highPage.locator("#ingame_Canvas").evaluate(c => c.width >= c.clientWidth * 1.9 && c.height >= c.clientHeight * 1.9));
+            assert.deepEqual(highErrors, []);
+            console.log("PASS: high-spec browser defaults to native resolution and no low-spec options");
+        } finally {
+            await highSpec.close();
         }
 
         const mobile = await browser.newContext({
