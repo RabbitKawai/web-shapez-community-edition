@@ -32,7 +32,7 @@ function load(path) {
     vm.runInNewContext(code, {
         exports, module: { exports }, require: id => modules.get(id) || stubs[id] || {},
         document: { createElement: tag => { assert.equal(tag, "canvas"); return new FakeCanvas(); } },
-        assert, G_IS_DEV: false, console
+        assert, G_IS_DEV: false, console, performance
     }, { filename: path });
     return exports;
 }
@@ -103,3 +103,80 @@ belt.drawDrawStack = stack => { if (stack.length) rendered.push(Array.from(stack
 belt.draw({ visibleRect: { containsRect: () => true, containsCircle: () => true } });
 assert.deepEqual(rendered, [[0.5, 0.75], [1.75]]);
 console.log("PASS: belt draw stack reuse preserves item grouping and positions");
+
+
+// Immutable grid tiles should create one pattern per context/key, not per frame.
+const grid = Object.create(MapView.prototype);
+grid.backgroundPatterns = new WeakMap();
+grid.cachedBackgroundCanvases = { regular: {}, placing: {} };
+let patternCreations = 0;
+const context = { createPattern(canvas, mode) { assert.equal(mode, "repeat"); patternCreations++; return { canvas }; } };
+const otherContext = { createPattern: context.createPattern };
+const regular = grid.getBackgroundPattern(context, "regular");
+for (let i = 0; i < 100; i++) assert.equal(grid.getBackgroundPattern(context, "regular"), regular);
+assert.notEqual(grid.getBackgroundPattern(context, "placing"), regular);
+assert.notEqual(grid.getBackgroundPattern(otherContext, "regular"), regular);
+assert.equal(patternCreations, 3);
+console.log("PASS: grid patterns reused independently for each context and tile");
+
+class Vec {
+    constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+    distanceSquare(v) { return (this.x - v.x) ** 2 + (this.y - v.y) ** 2; }
+    distance(v) { return Math.sqrt(this.distanceSquare(v)); }
+    centerPoint(v) { return new Vec((this.x + v.x) / 2, (this.y + v.y) / 2); }
+    sub(v) { return new Vec(this.x - v.x, this.y - v.y); }
+    add(v) { return new Vec(this.x + v.x, this.y + v.y); }
+    divideScalar(n) { return new Vec(this.x / n, this.y / n); }
+    subScalars(x, y) { return new Vec(this.x - x, this.y - y); }
+}
+stubs["../core/vector"] = { Vector: Vec };
+stubs["./vector"] = { Vector: Vec };
+const clickModule = load("src/js/core/click_detector.js");
+modules.set("../core/click_detector", clickModule);
+const { Camera } = load("src/js/game/camera.js");
+const camera = Object.create(Camera.prototype);
+const calls = [];
+Object.assign(camera, {
+    root: { app: {}, gameWidth: 800, gameHeight: 400 },
+    center: new Vec(0, 0), zoomLevel: 1,
+    touchGestureCanceled: { dispatch: () => calls.push("cancel") },
+    userInteraction: { dispatch() {} },
+    downPreHandler: { dispatch: (p, button) => calls.push("down:" + button) },
+    combinedSingleTouchStartHandler: (x, y) => calls.push("start:" + x + "," + y),
+    combinedSingleTouchMoveHandler: (x, y) => calls.push("move:" + x + "," + y),
+    combinedSingleTouchStopHandler: () => calls.push("stop"),
+    clampZoomLevel() { this.zoomLevel = Math.min(2, Math.max(0.25, this.zoomLevel)); },
+    clampToBounds() {}
+});
+const point = (x, y) => ({ clientX: x, clientY: y });
+const event = (type, touches, changedTouches = []) => ({ type, touches, changedTouches, cancelable: true, preventDefault() {} });
+camera.onTouchStart(event("touchstart", [point(300, 200)]));
+assert.deepEqual(calls, [], "Touch down must not build before gesture intent is known");
+camera.onTouchStart(event("touchstart", [point(300, 200), point(400, 200)]));
+camera.onTouchMove(event("touchmove", [point(250, 200), point(450, 200)]));
+assert.equal(camera.zoomLevel, 2);
+assert.equal(camera.screenToWorld(new Vec(350, 200)).x, -50);
+camera.onTouchEnd(event("touchend", [point(250, 200)], [point(450, 200)]));
+camera.onTouchMove(event("touchmove", [point(260, 200)]));
+camera.onTouchEnd(event("touchend", [], [point(260, 200)]));
+assert(calls.every(c => c === "cancel"), "Pinch must never commit placement or selection");
+calls.length = 0;
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchEnd(event("touchend", [], [point(200, 180)]));
+assert.deepEqual(calls, ["start:200,180", "stop"]);
+calls.length = 0;
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchMove(event("touchmove", [point(202, 181)]));
+assert.deepEqual(calls, []);
+camera.onTouchMove(event("touchmove", [point(220, 180)]));
+assert.deepEqual(calls, ["start:200,180", "move:220,180"]);
+camera.onTouchEnd(event("touchcancel", [], []));
+assert.deepEqual(calls, ["start:200,180", "move:220,180", "cancel"]);
+calls.length = 0;
+camera.touchDeleteMode = true;
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchEnd(event("touchend", [], [point(200, 180)]));
+assert.deepEqual(calls, ["down:right", "stop"]);
+assert.equal(clickModule.isSyntheticTouchMouse({ sourceCapabilities: { firesTouchEvents: true } }), true);
+assert.equal(clickModule.isSyntheticTouchMouse({ sourceCapabilities: { firesTouchEvents: false } }), false);
+console.log("PASS: touch tap, drag threshold, pinch anchor, cancellation, erase and hybrid mouse arbitration");

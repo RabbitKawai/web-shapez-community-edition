@@ -264,8 +264,35 @@ async function savedFiles(page) {
             await mobilePage.locator(".playButton").waitFor({ state: "visible", timeout });
             await gameStart(mobilePage, ".playButton", true);
             assert(await mobilePage.locator("#ingame_Canvas").evaluate(c => c.width > 0 && c.height > 0));
+            const controls = mobilePage.locator("#ingame_HUD_TouchControls");
+            await controls.waitFor({ state: "visible", timeout });
+            const erase = controls.locator(".touch-erase");
+            await erase.tap({ timeout });
+            assert.equal(await erase.getAttribute("aria-pressed"), "true");
+            await controls.locator(".touch-cancel").tap({ timeout });
+            assert.equal(await erase.getAttribute("aria-pressed"), "false");
+            // Dispatch a two-finger gesture to the actual game canvas, including a
+            // cancelled sequence with no changed touches, without relying on UI hit tests.
+            await mobilePage.locator("#ingame_Canvas").evaluate(canvas => {
+                const finger = (identifier, clientX, clientY) => new Touch({ identifier, target: canvas, clientX, clientY });
+                const send = (type, touches, changedTouches) => canvas.dispatchEvent(
+                    new TouchEvent(type, { touches, targetTouches: touches, changedTouches, bubbles: true, cancelable: true })
+                );
+                const a = finger(1, 320, 180), b = finger(2, 440, 180);
+                send("touchstart", [a], [a]);
+                send("touchstart", [a, b], [b]);
+                const c = finger(1, 300, 180), d = finger(2, 460, 180);
+                send("touchmove", [c, d], [c, d]);
+                send("touchend", [c], [d]);
+                send("touchcancel", [], []);
+            });
+            await controls.locator(".touch-menu").tap({ timeout });
+            await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout });
+            await controls.waitFor({ state: "visible", timeout });
             assert.deepEqual(mobileErrors, []);
+            assert.equal(await mobilePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
             await mobilePage.screenshot({ path: "web-test-results/mobile-landscape.png" });
+            console.log("PASS: mobile touch controls, pinch/cancel sequence and menu return");
             console.log("PASS: mobile landscape touch startup");
         } finally {
             await mobile.close();

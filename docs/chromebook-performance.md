@@ -20,3 +20,11 @@ Mobile: original CE has touch handlers and pinch zoom but no officially supporte
 - Invalidate each affected map chunk once on entity change, including the original inclusive boundary and negative coordinates.
 - Reuse the belt drawing stack array within each draw call instead of allocating a new array for each flush; drawing and buffer generation consume it synchronously.
 These are structural optimizations, not measured FPS claims. The tests check cache reuse, chunk coverage and belt stack flushing; real-device profiling is still required.
+
+## Touch and hybrid input
+
+Touch-capable desktop devices and mobile devices use the same game rules. Single-finger taps commit on release; a drag starts after a 6 CSS-pixel threshold; a pinch cancels any in-progress drag without committing a direction-locked placement or mass selection. Previously placed buildings are not rolled back. Remaining fingers after a pinch do not trigger building actions. Erase mode deletes by tap and allows camera drag; on-screen rotate, cancel, erase and menu controls are available. Chrome compatibility mouse events are distinguished from real mouse input using sourceCapabilities with a short fallback on other engines. Native scrolling/zoom is disabled only on the game canvas. Mobile portrait layout and full keyboard-free feature parity remain unverified.
+
+## Additional rendering improvements
+
+Cache immutable grid CanvasPattern objects per drawing context; correct FPS elapsed-time measurement and numerical trimmed tick-duration averaging, without changing simulation tickrate. Regression tests check exact-size buffers, chunk coverage, belt draw grouping, grid pattern reuse and touch gesture dispatch. Browser tests exercise the new touch controls and a pinch/cancel sequence. Performance gains are not quantified until device benchmarks are collected.

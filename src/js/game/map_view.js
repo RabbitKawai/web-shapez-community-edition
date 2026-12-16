@@ -31,6 +31,8 @@ export class MapView extends BaseMap {
 
         /** @type {CanvasRenderingContext2D} */
         this.cachedBackgroundContext = null;
+        // Each drawing context gets its own patterns. The source tile is immutable.
+        this.backgroundPatterns = new WeakMap();
         this.internalInitializeCachedBackgroundCanvases();
         this.root.signals.aboutToDestruct.add(this.cleanup, this);
 
@@ -40,6 +42,7 @@ export class MapView extends BaseMap {
     }
 
     cleanup() {
+        this.backgroundPatterns = new WeakMap();
         for (const key in this.cachedBackgroundCanvases) {
             freeCanvas(this.cachedBackgroundCanvases[key]);
             this.cachedBackgroundCanvases[key] = null;
@@ -237,6 +240,20 @@ export class MapView extends BaseMap {
      * Draws the map background
      * @param {DrawParameters} parameters
      */
+    getBackgroundPattern(context, key) {
+        let patterns = this.backgroundPatterns.get(context);
+        if (!patterns) {
+            patterns = new Map();
+            this.backgroundPatterns.set(context, patterns);
+        }
+        if (!patterns.has(key)) {
+            const pattern = context.createPattern(this.cachedBackgroundCanvases[key], "repeat");
+            if (!pattern) return THEME.map.background;
+            patterns.set(key, pattern);
+        }
+        return patterns.get(key);
+    }
+
     drawBackground(parameters) {
         // Render tile grid
         if (!this.root.app.settings.getAllSettings().disableTileGrid || !this.root.gameMode.hasResources()) {
@@ -248,10 +265,7 @@ export class MapView extends BaseMap {
                 key = "placing";
             }
 
-            parameters.context.fillStyle = parameters.context.createPattern(
-                this.cachedBackgroundCanvases[key],
-                "repeat"
-            );
+            parameters.context.fillStyle = this.getBackgroundPattern(parameters.context, key);
         } else {
             parameters.context.fillStyle = THEME.map.background;
         }
