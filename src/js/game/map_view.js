@@ -58,9 +58,16 @@ export class MapView extends BaseMap {
         const staticComp = entity.components.StaticMapEntity;
         if (staticComp) {
             const rect = staticComp.getTileSpaceBounds();
-            for (let x = rect.x; x <= rect.right(); ++x) {
-                for (let y = rect.y; y <= rect.bottom(); ++y) {
-                    this.root.map.getOrCreateChunkAtTile(x, y).markDirty();
+            // Preserve the original inclusive bounds, but invalidate each affected
+            // chunk once rather than repeating the same work for every tile.
+            const size = globalConfig.mapChunkSize;
+            const minX = Math.floor(rect.x / size);
+            const minY = Math.floor(rect.y / size);
+            const maxX = Math.floor(rect.right() / size);
+            const maxY = Math.floor(rect.bottom() / size);
+            for (let x = minX; x <= maxX; ++x) {
+                for (let y = minY; y <= maxY; ++y) {
+                    this.root.map.getChunk(x, y, true).markDirty();
                 }
             }
         }

@@ -1442,7 +1442,7 @@ export class BeltPath extends BasicSerializableObject {
         /**
          * @type {Array<[Vector, BaseItem]>}
          */
-        let drawStack = [];
+        const drawStack = [];
         let drawStackProp = "";
 
         // Iterate whole track and check items
@@ -1477,7 +1477,7 @@ export class BeltPath extends BasicSerializableObject {
                     // this one isn't visible, do not  append it
                     // Start a new stack
                     this.drawDrawStack(drawStack, parameters, drawStackProp);
-                    drawStack = [];
+                    drawStack.length = 0;
                     drawStackProp = "";
                 } else {
                     if (drawStack.length > 1) {
@@ -1492,7 +1492,7 @@ export class BeltPath extends BasicSerializableObject {
                         } else {
                             // Start a new stack, since item doesn't follow in row
                             this.drawDrawStack(drawStack, parameters, drawStackProp);
-                            drawStack = [];
+                            drawStack.length = 0;
                             drawStackProp = "";
                         }
                     } else if (drawStack.length === 1) {
@@ -1510,13 +1510,13 @@ export class BeltPath extends BasicSerializableObject {
                             } else {
                                 // Start a new stack
                                 this.drawDrawStack(drawStack, parameters, drawStackProp);
-                                drawStack = [];
+                                drawStack.length = 0;
                                 drawStackProp = "";
                             }
                         } else {
                             // Start a new stack, since item doesn't equal
                             this.drawDrawStack(drawStack, parameters, drawStackProp);
-                            drawStack = [];
+                            drawStack.length = 0;
                             drawStackProp = "";
                         }
                     } else {
@@ -1536,7 +1536,7 @@ export class BeltPath extends BasicSerializableObject {
                 ) {
                     // If next item is not directly following, abort drawing
                     this.drawDrawStack(drawStack, parameters, drawStackProp);
-                    drawStack = [];
+                    drawStack.length = 0;
                     drawStackProp = "";
                 }
 

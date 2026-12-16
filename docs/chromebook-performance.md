@@ -12,3 +12,11 @@ Next: benchmark repeatable factories of increasing size on the real Chromebook; 
 Cloud saves remain deferred.
 
 Mobile: original CE has touch handlers and pinch zoom but no officially supported mobile browser build. Treat touch operation and small-screen layouts as separate compatibility work. Do not claim full mobile support until building, deletion, rotation, menu navigation, and portrait/landscape have been tested.
+
+## Rendering overhead reduction
+
+- Track registered canvases in a Map rather than linearly searching the active array on free; free buckets use exact dimensions and remove empty keys immediately.
+- Remove empty maintained-cache groups after garbage collection.
+- Invalidate each affected map chunk once on entity change, including the original inclusive boundary and negative coordinates.
+- Reuse the belt drawing stack array within each draw call instead of allocating a new array for each flush; drawing and buffer generation consume it synchronously.
+These are structural optimizations, not measured FPS claims. The tests check cache reuse, chunk coverage and belt stack flushing; real-device profiling is still required.
