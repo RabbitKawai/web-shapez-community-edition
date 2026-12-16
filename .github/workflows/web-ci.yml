@@ -131,6 +131,7 @@ jobs:
           fi
           mkdir -p "$worktree/public"
           cp -a "$site/." "$worktree/public/"
+          cp "$GITHUB_WORKSPACE/scripts/cloudflare-wrangler.jsonc" "$worktree/wrangler.jsonc"
           printf '%s\n' "Generated from $GITHUB_SHA by Web port CI. Do not edit this branch directly." > "$worktree/README.md"
           git -C "$worktree" add -A
           if git -C "$worktree" diff --cached --quiet; then
