@@ -26,6 +26,7 @@ export class MainMenuState extends GameState {
     }
 
     getInnerHTML() {
+        const supportsPuzzle = this.app.platformWrapper.getId() === "electron";
         const hasMods = MODS.allMods.length > 0;
 
         return `
@@ -47,13 +48,13 @@ export class MainMenuState extends GameState {
                 >
             </div>
 
-            <div class="mainWrapper" data-columns="2">
+            <div class="mainWrapper" data-columns="${supportsPuzzle ? 2 : 1}">
                 <div class="mainContainer">
                     <div class="buttons"></div>
                     <div class="savegamesMount"></div>
                 </div>
 
-                <div class="sideContainer">
+                ${supportsPuzzle ? `<div class="sideContainer">
                 ${
                     !hasMods
                         ? `
@@ -85,7 +86,7 @@ export class MainMenuState extends GameState {
                         `
                         : ""
                 }
-                </div>
+                </div>` : ""}
             </div>
 
             <div class="footer">
@@ -182,7 +183,7 @@ export class MainMenuState extends GameState {
             );
         }
 
-        if (G_IS_DEV && globalConfig.debug.testPuzzleMode) {
+        if (G_IS_DEV && this.app.platformWrapper.getId() === "electron" && globalConfig.debug.testPuzzleMode) {
             this.onPuzzleModeButtonClicked(true);
             return;
         }
@@ -281,6 +282,7 @@ export class MainMenuState extends GameState {
     }
 
     onPuzzleModeButtonClicked(force = false) {
+        if (this.app.platformWrapper.getId() !== "electron") return;
         const hasUnlockedBlueprints = this.app.savegameMgr.getSavegamesMetaData().some(s => s.level >= 12);
         if (!force && !hasUnlockedBlueprints) {
             const { ok } = this.dialogs.showWarning(

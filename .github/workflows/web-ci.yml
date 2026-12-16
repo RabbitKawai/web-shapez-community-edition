@@ -29,7 +29,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build web edition
-        run: npm run gulp -- build.web.full
+        run: |
+          npm run gulp -- build.web.full
+          rm -f build/res/sounds/music/puzzle-full.mp3
       - name: Verify generated files
         run: |
           test -s build/index.html

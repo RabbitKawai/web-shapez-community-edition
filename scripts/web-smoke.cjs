@@ -49,6 +49,8 @@ async function savedFiles(page) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
     const errors = [];
+    const puzzleRequests = [];
+    page.on("request", request => { if (/api\\.shapez\\.io|puzzle-full\\.mp3/.test(request.url())) puzzleRequests.push(request.url()); });
     page.on("pageerror", error => { errors.push(String(error)); console.error(error); });
     page.on("console", message => {
         if (message.type() === "error" || message.type() === "warning") console.log(message.type(), message.text());
@@ -93,46 +95,10 @@ async function savedFiles(page) {
         console.log("PASS: exported save imported");
         assert.deepEqual(errors, [], "Browser runtime errors");
         await page.screenshot({ path: "web-test-results/main-menu.png" });
-        const puzzleContext = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
-        try {
-            const puzzlePage = await puzzleContext.newPage();
-            const puzzleErrors = [];
-            const puzzleRequests = [];
-            puzzlePage.on("pageerror", error => puzzleErrors.push(String(error)));
-            await puzzlePage.route("https://api.shapez.io/**", route => {
-                puzzleRequests.push(route.request().url());
-                return route.abort();
-            });
-            await puzzlePage.goto(url);
-            await puzzlePage.locator(".playButton").waitFor({ state: "visible", timeout });
-            await puzzlePage.locator(".puzzleDlcPlayButton").click({ timeout });
-            const recommendation = puzzlePage.locator(".dialogInner").filter({ has: puzzlePage.locator("h1.title", { hasText: "Recommendation" }) });
-            await recommendation.locator("button.bad:not(.timedButton)").click({ timeout });
-            console.log("PASS: Puzzle DLC recommendation confirmed");
-            const login = puzzlePage.locator(".dialogInner").filter({ hasText: "API Login" });
-            await login.locator(".buttons button").first().click({ timeout });
-            console.log("PASS: API login canceled");
-            await puzzlePage.locator("#state_LoginState .dialogInner button.bad").click({ timeout });
-            await puzzlePage.locator("#state_PuzzleMenuState .offlineNotice").waitFor({ state: "visible", timeout });
-            await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").waitFor({ state: "visible", timeout });
-            assert.equal(await puzzlePage.locator("#state_PuzzleMenuState button.loadPuzzle").count(), 0);
-            assert.deepEqual(puzzleRequests, [], "Offline menu must not request online puzzles");
-            assert.deepEqual(puzzleErrors, []);
-            assert.equal(await puzzlePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
-            await puzzlePage.screenshot({ path: "web-test-results/puzzle-offline.png" });
-            console.log("PASS: Puzzle DLC offline menu after canceling API login");
-            await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").click({ timeout });
-            await gameStart(puzzlePage, "#state_PuzzleMenuState .dialogInner button.bad");
-            assert.deepEqual(puzzleErrors, []);
-            assert.equal(await puzzlePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
-            await puzzlePage.screenshot({ path: "web-test-results/puzzle-editor.png" });
-            console.log("PASS: offline puzzle editor reached running state");
-        } catch (error) {
-            await puzzleContext.pages()[0]?.screenshot({ path: "web-test-results/puzzle-failure.png" }).catch(() => {});
-            throw error;
-        } finally {
-            await puzzleContext.close();
-        }
+        assert.equal(await page.locator(".puzzleDlcPlayButton, .puzzleContainer").count(), 0);
+        assert.equal(await page.locator(".mainWrapper").getAttribute("data-columns"), "1");
+        assert.deepEqual(puzzleRequests, [], "Web edition must not load puzzle API or music");
+        console.log("PASS: web edition has no Puzzle DLC entry point or puzzle requests");
 
         for (const localeTest of [
             { locale: "ko-KR", text: "시작", id: "kor" },

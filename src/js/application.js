@@ -72,7 +72,7 @@ export class Application {
         this.savegameMgr = new SavegameManager(this, this.storage);
         this.inputMgr = new InputDistributor(this);
         this.backgroundResourceLoader = new BackgroundResourcesLoader(this);
-        this.clientApi = new ClientAPI(this);
+        this.clientApi = this.platformWrapper.getId() === "electron" ? new ClientAPI(this) : null;
 
         this.sound = new Sound(this);
 
@@ -129,8 +129,7 @@ export class Application {
             KeybindingsState,
             AboutState,
             ChangelogState,
-            PuzzleMenuState,
-            LoginState,
+            ...(this.platformWrapper.getId() === "electron" ? [PuzzleMenuState, LoginState] : []),
             ModsState,
         ];
 
