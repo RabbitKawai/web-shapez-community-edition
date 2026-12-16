@@ -86,6 +86,7 @@ mainMenu:
             Playing the Puzzle DLC is not possible with mods. Please disable all mods to play the DLC.
 
 puzzleMenu:
+    offlineNotice: Online puzzles are unavailable without a server connection. You can still open the puzzle editor, but offline puzzles cannot be saved or published.
     play: Play
     edit: Edit
     title: Puzzle Mode

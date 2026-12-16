@@ -93,6 +93,44 @@ async function savedFiles(page) {
         console.log("PASS: exported save imported");
         assert.deepEqual(errors, [], "Browser runtime errors");
         await page.screenshot({ path: "web-test-results/main-menu.png" });
+        const puzzleContext = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
+        try {
+            const puzzlePage = await puzzleContext.newPage();
+            const puzzleErrors = [];
+            const puzzleRequests = [];
+            puzzlePage.on("pageerror", error => puzzleErrors.push(String(error)));
+            await puzzlePage.route("https://api.shapez.io/**", route => {
+                puzzleRequests.push(route.request().url());
+                return route.abort();
+            });
+            await puzzlePage.goto(url);
+            await puzzlePage.locator(".playButton").waitFor({ state: "visible", timeout });
+            await puzzlePage.locator(".puzzleDlcPlayButton").click({ timeout });
+            await puzzlePage.locator(".dialogInner button.bad:not(.timedButton)").click({ timeout });
+            const login = puzzlePage.locator(".dialogInner").filter({ hasText: "API Login" });
+            await login.locator(".buttons button").first().click({ timeout });
+            await puzzlePage.locator(".dialogInner button.bad").click({ timeout });
+            await puzzlePage.locator("#state_PuzzleMenuState .offlineNotice").waitFor({ state: "visible", timeout });
+            await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").waitFor({ state: "visible", timeout });
+            assert.equal(await puzzlePage.locator("#state_PuzzleMenuState button.loadPuzzle").count(), 0);
+            assert.deepEqual(puzzleRequests, [], "Offline menu must not request online puzzles");
+            assert.deepEqual(puzzleErrors, []);
+            assert.equal(await puzzlePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
+            await puzzlePage.screenshot({ path: "web-test-results/puzzle-offline.png" });
+            console.log("PASS: Puzzle DLC offline menu after canceling API login");
+            await puzzlePage.locator("#state_PuzzleMenuState button.createPuzzle").click({ timeout });
+            await gameStart(puzzlePage, ".dialogInner button.bad");
+            assert.deepEqual(puzzleErrors, []);
+            assert.equal(await puzzlePage.evaluate(() => Boolean(window.APP_ERROR_OCCURED)), false);
+            await puzzlePage.screenshot({ path: "web-test-results/puzzle-editor.png" });
+            console.log("PASS: offline puzzle editor reached running state");
+        } catch (error) {
+            await puzzleContext.pages()[0]?.screenshot({ path: "web-test-results/puzzle-failure.png" }).catch(() => {});
+            throw error;
+        } finally {
+            await puzzleContext.close();
+        }
+
         for (const localeTest of [
             { locale: "ko-KR", text: "시작", id: "kor" },
             { locale: "cs-CZ", text: "Hrát", id: "cs" },
