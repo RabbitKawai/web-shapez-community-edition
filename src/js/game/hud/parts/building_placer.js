@@ -138,7 +138,9 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
         // Reuse the existing scrollable dialog and game actions, including unlock
         // checks and destructive-action confirmations, rather than inventing new rules.
         const { optionSelected } = parts.dialogs.showOptionChooser(labels.title, { options, active: "" });
-        optionSelected.add(id => actions.get(id)?.());
+        // The chooser dispatches its selection before closing. Wait for the
+        // current call stack to finish so nested dialogs open on a clean stack.
+        optionSelected.add(id => Promise.resolve().then(() => actions.get(id)?.()));
     }
 
     syncTouchDeleteMode() {

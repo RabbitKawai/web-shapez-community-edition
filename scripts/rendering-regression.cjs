@@ -17,6 +17,8 @@ class FakeCanvas {
     getContext() { return this.context; }
 }
 const modules = new Map();
+const pendingTimers = new Map();
+let timerId = 0;
 const stubs = {
     "./config": { globalConfig: config }, "../core/config": { globalConfig: config },
     "./logging": { Logger }, "../core/logging": { Logger },
@@ -32,7 +34,9 @@ function load(path) {
     vm.runInNewContext(code, {
         exports, module: { exports }, require: id => modules.get(id) || stubs[id] || {},
         document: { createElement: tag => { assert.equal(tag, "canvas"); return new FakeCanvas(); } },
-        assert, G_IS_DEV: false, console, performance
+        assert, G_IS_DEV: false, console, performance,
+        setTimeout: (fn, ms) => { const id = ++timerId; pendingTimers.set(id, { fn, ms }); return id; },
+        clearTimeout: id => pendingTimers.delete(id)
     }, { filename: path });
     return exports;
 }
@@ -284,3 +288,43 @@ camera.onTouchEnd(event("touchend", [], [point(200, 110)]));
 assert.deepEqual(calls.slice(-2), ["move:200,110", "stop"]);
 camera.touchDeleteMode = false;
 console.log("PASS: belt and erase continuous drags, final tile and pinch safety");
+
+
+const openedMenus = [];
+camera.root.hud.parts.buildingPlacer.openTouchContextMenu = (pos, worldPos) => openedMenus.push({ pos, worldPos });
+selection = null;
+calls.length = 0;
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+assert.equal(pendingTimers.size, 1);
+let timer = pendingTimers.get(camera.touchContextTimer);
+assert.equal(timer.ms, 550);
+pendingTimers.delete(camera.touchContextTimer);
+timer.fn();
+assert.equal(openedMenus.length, 1);
+assert.equal(openedMenus[0].pos.x, 200);
+assert.equal(camera.touchGestureBlocked, true);
+camera.onTouchEnd(event("touchend", [], [point(200, 180)]));
+assert(calls.every(c => c === "cancel"));
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchMove(event("touchmove", [point(220, 180)]));
+assert.equal(pendingTimers.size, 0, "Dragging must cancel the long press");
+camera.onTouchEnd(event("touchend", [], [point(220, 180)]));
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchStart(event("touchstart", [point(200, 180), point(240, 180)]));
+assert.equal(pendingTimers.size, 0, "Pinching must cancel the long press");
+camera.onTouchEnd(event("touchend", [], [point(200, 180)]));
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+camera.onTouchEnd(event("touchend", [], [point(200, 180)]));
+assert.equal(pendingTimers.size, 0, "A tap must cancel the long press");
+selection = { getId: () => "belt" };
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+assert.equal(pendingTimers.size, 0, "Selected buildings must not open the menu");
+camera.onTouchEnd(event("touchcancel", [], []));
+selection = null;
+camera.touchDeleteMode = true;
+camera.onTouchStart(event("touchstart", [point(200, 180)]));
+assert.equal(pendingTimers.size, 0, "Erase mode must not open the menu");
+camera.onTouchEnd(event("touchcancel", [], []));
+camera.touchDeleteMode = false;
+assert.equal(openedMenus.length, 1);
+console.log("PASS: long-press context timer, release consumption and gesture cancellation");

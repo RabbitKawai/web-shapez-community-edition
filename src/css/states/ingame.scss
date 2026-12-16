@@ -142,8 +142,17 @@ body.touch-hud {
         max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 6rem));
         overflow-y: auto;
     }
-    #ingame_HUD_PlacerVariants { top: min(20rem, 28dvh); }
-    #ingame_HUD_PlacerVariants.compact { top: min(15rem, 28dvh); }
-    #ingame_HUD_PinnedShapes { top: min(15rem, 30dvh); }
+    #ingame_HUD_PlacerVariants {
+        top: min(20rem, 28dvh);
+        max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - min(20rem, 28dvh)));
+    }
+    #ingame_HUD_PlacerVariants.compact {
+        top: min(15rem, 28dvh);
+        max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - min(15rem, 28dvh)));
+    }
+    #ingame_HUD_PinnedShapes {
+        top: min(15rem, 30dvh);
+        max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - min(15rem, 30dvh)));
+    }
     .touch-direction { padding: 0 0.4rem; }
 }

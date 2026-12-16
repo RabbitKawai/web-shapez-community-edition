@@ -328,6 +328,49 @@ async function savedFiles(page) {
                 send("touchend", [c], [d]);
                 send("touchcancel", [], []);
             });
+            // The long-press menu must consume the held gesture and use the
+            // existing marker dialog and persistent waypoint list.
+            const contextMenu = mobilePage.locator(".dialogInner.optionChooserDialog").filter({
+                hasText: "Actions at this location"
+            });
+            async function touchAt(type, x = 420, y = 150) {
+                await mobilePage.locator("#ingame_Canvas").evaluate((canvas, { type, x, y }) => {
+                    const finger = new Touch({ identifier: 19, target: canvas, clientX: x, clientY: y });
+                    const touches = type === "touchend" || type === "touchcancel" ? [] : [finger];
+                    canvas.dispatchEvent(new TouchEvent(type, {
+                        touches, targetTouches: touches, changedTouches: [finger], bubbles: true, cancelable: true
+                    }));
+                }, { type, x, y });
+            }
+            async function openContext() {
+                await touchAt("touchstart");
+                await contextMenu.waitFor({ state: "visible", timeout: 15000 });
+                await touchAt("touchend");
+            }
+            await touchAt("touchstart");
+            await touchAt("touchmove", 440, 150);
+            await touchAt("touchend", 440, 150);
+            await mobilePage.waitForTimeout(650);
+            assert.equal(await contextMenu.count(), 0);
+            await openContext();
+            await contextMenu.locator('[data-optionvalue="marker"]').tap({ timeout: 15000 });
+            const markerInput = mobilePage.locator('input[data-formid="markerName"]');
+            await markerInput.fill("Touch test marker", { timeout: 15000 });
+            await mobilePage.locator(".dialogInner").filter({ has: markerInput }).locator("button.good").tap({ timeout: 15000 });
+            await mobilePage.locator("#ingame_HUD_Waypoints .waypoint").filter({ hasText: "Touch test marker" }).waitFor({ state: "visible", timeout: 15000 });
+            await openContext();
+            await contextMenu.locator('[data-optionvalue="select"]').tap({ timeout: 15000 });
+            await mobilePage.waitForFunction(() => document.querySelector(".touch-direction")?.textContent === "Select area", null, { timeout: 15000 });
+            await touchAt("touchstart", 330, 130);
+            await touchAt("touchmove", 460, 190);
+            await touchAt("touchend", 460, 190);
+            await mobilePage.waitForFunction(() => document.querySelector(".touch-direction")?.textContent !== "Select area", null, { timeout: 15000 });
+            await mobilePage.waitForFunction(() => {
+                const toolbar = document.querySelector("#ingame_HUD_BuildingsToolbar");
+                const tutorial = document.querySelector("#ingame_HUD_InteractiveTutorial");
+                return !tutorial || tutorial.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1;
+            }, null, { timeout: 15000 });
+            console.log("PASS: mobile long-press context menu, marker creation, area selection and HUD clearance");
             await mobilePage.locator("#ingame_HUD_GameMenu .settings").tap({ timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible").waitFor({ state: "visible", timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout: 15000 });
