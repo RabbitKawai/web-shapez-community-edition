@@ -33,7 +33,7 @@ export class MainMenuState extends GameState {
                 <button aria-label="Choose Language" class="languageChoose" data-languageicon="${this.app.settings.getLanguage()}"></button>
 
                 <button class="settingsButton" aria-label="Settings"></button>
-                <button class="exitAppButton" aria-label="Exit App"></button>
+                ${this.app.platformWrapper.getSupportsAppExit() ? '<button class="exitAppButton" aria-label="Exit App"></button>' : ""}
             </div>
 
             <video autoplay muted loop class="fullscreenBackgroundVideo">

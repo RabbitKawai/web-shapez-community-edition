@@ -20,7 +20,7 @@ export class PlatformWrapperImplElectron {
     }
 
     getId() {
-        return "electron";
+        return typeof ipcRenderer === "undefined" ? "web" : "electron";
     }
 
     getSupportsRestart() {
@@ -33,7 +33,11 @@ export class PlatformWrapperImplElectron {
      */
     openExternalLink(url) {
         logger.log(this, "Opening external:", url);
-        location.replace(url);
+        if (typeof ipcRenderer === "undefined") {
+            window.open(url, "_blank", "noopener,noreferrer");
+        } else {
+            location.replace(url);
+        }
     }
 
     /**
@@ -67,7 +71,8 @@ export class PlatformWrapperImplElectron {
      * Returns whether this platform supports a toggleable fullscreen
      */
     getSupportsFullscreen() {
-        return true;
+        // Browser fullscreen requires a user gesture; use the browser's fullscreen control for now.
+        return typeof ipcRenderer !== "undefined";
     }
 
     /**
@@ -75,18 +80,18 @@ export class PlatformWrapperImplElectron {
      * @param {boolean} flag
      */
     setFullscreen(flag) {
-        ipcRenderer.invoke("set-fullscreen", flag);
+        if (this.getSupportsFullscreen()) ipcRenderer.invoke("set-fullscreen", flag);
     }
 
     getSupportsAppExit() {
-        return true;
+        return typeof ipcRenderer !== "undefined";
     }
 
     /**
      * Attempts to quit the app
      */
     exitApp() {
-        window.close();
+        if (this.getSupportsAppExit()) window.close();
     }
 
     /**

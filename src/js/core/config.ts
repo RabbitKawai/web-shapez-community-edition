@@ -82,7 +82,7 @@ export const globalConfig = {
     debug,
 };
 
-export const IS_MOBILE = navigator.userAgentData.mobile;
+export const IS_MOBILE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 export const SUPPORT_TOUCH = IS_MOBILE;
 
 // Automatic calculations
