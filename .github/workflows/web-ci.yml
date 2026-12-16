@@ -88,3 +88,54 @@ jobs:
           name: shapez-ce-source
           path: ${{ runner.temp }}/shapez-ce-source.zip
           if-no-files-found: error
+
+  publish-cloudflare-branch:
+    # Until the web-port PR is merged, publish only tested web-port pushes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/web-port'
+    needs: build-web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: cloudflare-deploy-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: shapez-ce-cloudflare
+          path: ${{ runner.temp }}/cloudflare-site
+      - name: Publish tested static assets to Cloudflare deployment branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(git ls-remote origin refs/heads/web-port | cut -f1)"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "A newer source commit exists; not publishing stale build."
+            exit 0
+          fi
+          site="$RUNNER_TEMP/cloudflare-site"
+          test -s "$site/index.html"
+          worktree="$RUNNER_TEMP/cloudflare-publish"
+          if git ls-remote --exit-code --heads origin cloudflare-deploy >/dev/null; then
+            git fetch --depth=1 origin refs/heads/cloudflare-deploy
+            git worktree add --detach "$worktree" FETCH_HEAD
+            git -C "$worktree" rm -rf --ignore-unmatch .
+          else
+            git worktree add --detach "$worktree" HEAD
+            git -C "$worktree" switch --orphan cloudflare-deploy
+          fi
+          mkdir -p "$worktree/public"
+          cp -a "$site/." "$worktree/public/"
+          printf '%s\n' "Generated from $GITHUB_SHA by Web port CI. Do not edit this branch directly." > "$worktree/README.md"
+          git -C "$worktree" add -A
+          if git -C "$worktree" diff --cached --quiet; then
+            echo "Static site unchanged."
+            exit 0
+          fi
+          git -C "$worktree" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish tested web build $GITHUB_SHA"
+          git -C "$worktree" push origin HEAD:refs/heads/cloudflare-deploy
