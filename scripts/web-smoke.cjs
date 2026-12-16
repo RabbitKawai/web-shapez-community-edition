@@ -106,7 +106,8 @@ async function savedFiles(page) {
                 await localPage.goto(url);
                 const play = localPage.locator(".playButton");
                 await play.waitFor({ state: "visible", timeout });
-                assert.equal((await play.innerText()).trim(), localeTest.text);
+                // Compare DOM text, not innerText, which includes CSS text-transform.
+                assert.equal((await play.textContent()).trim(), localeTest.text);
                 assert.equal(await localPage.locator("html").getAttribute("lang"), localeTest.id);
                 assert.deepEqual(localeErrors, []);
                 await localPage.screenshot({ path: "web-test-results/locale-" + localeTest.locale + ".png" });
