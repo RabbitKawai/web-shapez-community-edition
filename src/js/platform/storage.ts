@@ -81,10 +81,27 @@ export class Storage {
         return typeof ipcRenderer === "undefined";
     }
 
-    async commitSaveChange(filename: string, index: unknown, addedSave?: unknown): Promise<void> {
-        const contents = addedSave === undefined ? undefined : await this.compression.compress(addedSave);
+    async readSaveIndex() {
+        try {
+            const bytes: Uint8Array = await this.invokeFsJob({ type: "read", filename: "savegames.bin" });
+            // Decompression transfers its input buffer to a worker.
+            return { bytes, index: await this.compression.decompress(bytes.slice()) };
+        } catch (error) {
+            if (error instanceof FsError && error.isFileNotFound()) return undefined;
+            throw error;
+        }
+    }
+
+    async commitSaveChange(
+        filename: string,
+        index: unknown,
+        expected: Uint8Array | undefined,
+        operation: "add" | "put" | "delete" | "rename",
+        save?: unknown
+    ): Promise<void> {
+        const contents = save === undefined ? undefined : await this.compression.compress(save);
         const metadata = await this.compression.compress(index);
-        await commitBrowserSave(this.id, filename, contents, metadata);
+        await commitBrowserSave(this.id, filename, contents, metadata, expected, operation);
     }
 
     private invokeFsJob(data: FsJob) {

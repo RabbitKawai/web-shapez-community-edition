@@ -6,6 +6,7 @@ import { globalConfig } from "../core/config";
 import { ExplainedResult } from "../core/explained_result";
 import { Logger } from "../core/logging";
 import { ReadWriteProxy } from "../core/read_write_proxy";
+import { SaveConflict } from "../platform/browser_storage";
 import { SavegameSerializer } from "./savegame_serializer";
 import { Savegame } from "./savegame";
 const maxSavegames = 30;
@@ -48,7 +49,9 @@ export class SavegameManager extends ReadWriteProxy {
     }
 
     verify(data) {
-        // @TODO
+        if (this.storage.supportsAtomicSaveChanges && !Array.isArray(data.savegames)) {
+            return ExplainedResult.bad("Invalid save index");
+        }
         return ExplainedResult.good();
     }
 
@@ -107,8 +110,7 @@ export class SavegameManager extends ReadWriteProxy {
         });
 
         if (this.storage.supportsAtomicSaveChanges) {
-            const remaining = this.currentData.savegames.filter(entry => entry.internalId !== handle.internalId);
-            return this.commitChange(handle, remaining);
+            return this.commitChange(handle, "delete");
         }
 
         return handle
@@ -162,10 +164,11 @@ export class SavegameManager extends ReadWriteProxy {
             internalId: id,
         });
 
-        this.currentData.savegames.push(metaData);
-
-        // Notice: This is async and happening in the background
-        this.updateAfterSavegamesChanged();
+        // On web, publish the entry only with its first complete snapshot.
+        if (!this.storage.supportsAtomicSaveChanges) {
+            this.currentData.savegames.push(metaData);
+            this.updateAfterSavegamesChanged();
+        }
 
         return new Savegame(this.app, {
             internalId: id,
@@ -179,7 +182,6 @@ export class SavegameManager extends ReadWriteProxy {
      */
     async importSavegame(data) {
         if (this.storage.supportsAtomicSaveChanges) {
-            const games = this.currentData.savegames;
             if (this.isWebSaveListFull()) throw new Error("Save limit reached (30)");
             const internalId = this.generateInternalId();
             const metadata = {
@@ -203,7 +205,7 @@ export class SavegameManager extends ReadWriteProxy {
             ) {
                 throw new Error("Invalid save data");
             }
-            return this.commitChange(candidate, [metadata, ...games], data);
+            return this.commitChange(candidate, "add", data);
         }
 
         const savegame = this.createNewSavegame();
@@ -222,13 +224,49 @@ export class SavegameManager extends ReadWriteProxy {
         return savegame.writeSavegameAndMetadata().then(() => this.updateAfterSavegamesChanged());
     }
 
-    async commitChange(game, savegames, addedSave = undefined) {
+    /**
+     * @param {Savegame} game
+     * @param {"add" | "put" | "delete" | "rename"} operation
+     * @param {import("./savegame_typedefs").SavegameData=} save
+     * @param {string=} name
+     */
+    async commitChange(game, operation, save = undefined, name = undefined) {
         if (this.changePending) throw new Error("Save operation in progress");
         this.changePending = true;
         try {
-            const index = { ...this.currentData, savegames };
-            await this.storage.commitSaveChange(game.filename, index, addedSave);
+            const snapshot = await this.storage.readSaveIndex();
+            const index = snapshot ? /** @type {SavegamesData} */ (snapshot.index) : this.getDefaultData();
+            if (!this.internalVerifyBasicStructure(index).isGood() ||
+                (index.version < this.getCurrentVersion() && this.migrate(index).isBad()) ||
+                this.internalVerifyEntry(index).isBad()) {
+                throw new Error("Invalid save index");
+            }
+
+            // Keep unrelated changes from other tabs. Never resurrect deleted
+            // games or overwrite a newer revision of the same game.
+            const games = index.savegames;
+            const pos = games.findIndex(entry => entry.internalId === game.internalId);
+            const previous = game.metaDataRef;
+            const next = { ...previous };
+            if (operation === "add") {
+                if (pos >= 0 || games.length >= maxSavegames) throw new SaveConflict();
+                games.unshift(next);
+            } else {
+                if (pos < 0 || games[pos].lastUpdate !== previous.lastUpdate ||
+                    games[pos].name !== previous.name) throw new SaveConflict();
+                if (operation === "delete") games.splice(pos, 1);
+                else games[pos] = next;
+            }
+            if (operation === "rename") next.name = name;
+            if (save) {
+                next.lastUpdate = Math.max(Date.now(), previous.lastUpdate + 1);
+                next.version = game.getCurrentVersion();
+                next.level = save.dump.hubGoals.level;
+            }
+            games.sort((a, b) => b.lastUpdate - a.lastUpdate);
+            await this.storage.commitSaveChange(game.filename, index, snapshot?.bytes, operation, save);
             this.currentData = index;
+            game.metaDataRef = next;
         } finally {
             this.changePending = false;
         }
@@ -281,8 +319,9 @@ export class SavegameManager extends ReadWriteProxy {
     // End
 
     initialize() {
-        // First read, then directly write to ensure we have the latest data
+        // A browser tab must not write back an index that may already be stale.
         return this.readAsync().then(() => {
+            if (this.storage.supportsAtomicSaveChanges) return this.sortSavegames();
             if (G_IS_DEV && globalConfig.debug.disableSavegameWrite) {
                 return Promise.resolve();
             }

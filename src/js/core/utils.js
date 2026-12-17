@@ -316,7 +316,11 @@ export function round3Digits(n) {
  * @returns {number}
  */
 export function round4Digits(n) {
-    return Math.floor(n * 10000.0) / 10000.0;
+    // A stored value such as 0.0003 can multiply back to just below 3.
+    // Keep exact four-decimal inputs stable without rounding other values up.
+    const scaled = n * 10000;
+    if (Math.round(scaled) / 10000 === n) return n;
+    return Math.floor(scaled) / 10000;
 }
 
 /**

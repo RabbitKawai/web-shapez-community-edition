@@ -462,7 +462,17 @@ export class MainMenuState extends GameState {
 
         // When confirmed, save the name
         dialog.buttonSignals.ok.add(() => {
-            game.name = nameInput.getValue().trim();
+            const name = nameInput.getValue().trim();
+            if (this.app.storage.supportsAtomicSaveChanges) {
+                const manager = this.app.savegameMgr;
+                const handle = manager.getSavegameById(game.internalId);
+                manager.commitChange(handle, "rename", undefined, name).then(
+                    () => this.renderSavegames(),
+                    () => this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.renameFailed)
+                );
+                return;
+            }
+            game.name = name;
             this.app.savegameMgr.writeAsync();
             this.renderSavegames();
         });

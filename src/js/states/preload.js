@@ -100,6 +100,7 @@ export class PreloadState extends GameState {
                     alert(
                         "Your savegames failed to load, it seems your data files got corrupted. I'm so sorry!\n\n(This can happen if your pc crashed while a game was saved).\n\nYou can try re-importing your savegames."
                     );
+                    if (this.app.storage.supportsAtomicSaveChanges) throw err;
                     return this.app.savegameMgr.writeAsync();
                 });
             })

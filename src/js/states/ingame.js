@@ -8,6 +8,7 @@ import { enumGameModeIds } from "../game/game_mode";
 import { HUDModalDialogs } from "../game/hud/parts/modal_dialogs";
 import { KeyActionMapper } from "../game/key_action_mapper";
 import { MOD_SIGNALS } from "../mods/mod_signals";
+import { SaveConflict } from "../platform/browser_storage";
 import { MUSIC } from "../platform/sound";
 import { Savegame } from "../savegame/savegame";
 import { T } from "../translations";
@@ -202,7 +203,7 @@ export class InGameState extends GameState {
             if (success === false) {
                 this.switchStage(previousStage);
                 this.saveFailureNotified = true;
-                this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+                this.showSaveFailure();
                 return;
             }
             this.moveToState(stateId, payload);
@@ -472,6 +473,21 @@ export class InGameState extends GameState {
         this.onRender(dt);
     }
 
+    showSaveFailure() {
+        if (!this.saveConflict) {
+            this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+            return;
+        }
+        const snapshot = this.savegame.currentData;
+        const dialog = this.dialogs.showWarning(T.dialogs.saveConflict.title, T.dialogs.saveConflict.desc,
+            ["cancel", "exportSave:good"]);
+        dialog.exportSave.add(() => {
+            this.app.storage.requestSaveFile("recovery.bin", snapshot).catch(() => {
+                this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+            });
+        });
+    }
+
     /**
      * Saves the game
      */
@@ -519,11 +535,12 @@ export class InGameState extends GameState {
                 return true;
             })
             .catch(err => {
+                this.saveConflict = err instanceof SaveConflict;
                 logger.warn("Failed to save:", err);
                 // Keep the current game open on failure; autosaves should not open repeated dialogs.
                 if (this.stage === GAME_LOADING_STATES.s10_gameRunning && !this.saveFailureNotified) {
                     this.saveFailureNotified = true;
-                    this.dialogs.showWarning(T.dialogs.saveWriteFailed.title, T.dialogs.saveWriteFailed.desc);
+                    this.showSaveFailure();
                 }
                 return false;
             })

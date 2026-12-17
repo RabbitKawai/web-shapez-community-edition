@@ -214,6 +214,14 @@ export class Savegame extends ReadWriteProxy {
      * Writes the savegame as well as its metadata
      */
     writeSavegameAndMetadata() {
+        if (this.storage.supportsAtomicSaveChanges) {
+            if (G_IS_DEV && globalConfig.debug.disableSavegameWrite) return Promise.resolve();
+            const result = this.internalVerifyEntry(this.currentData);
+            if (result.isBad()) return Promise.reject(result.reason);
+            const manager = this.app.savegameMgr;
+            const exists = manager.getSavegamesMetaData().includes(this.metaDataRef);
+            return manager.commitChange(this, exists ? "put" : "add", this.currentData);
+        }
         return this.writeAsync().then(() => this.saveMetadata());
     }
 

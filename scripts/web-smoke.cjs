@@ -48,6 +48,111 @@ async function savedFiles(page) {
     });
 }
 
+async function testConcurrentSaves(browser) {
+    const context = await browser.newContext({ locale: "en-US" });
+    const first = await context.newPage();
+    const saves = async () => (await savedFiles(first)).filter(f => f.key[2].startsWith("savegame"));
+    const exit = async page => {
+        await page.keyboard.press("Escape");
+        await page.locator("#ingame_HUD_SettingsMenu.visible button.menu").click();
+    };
+    const warning = page => page.locator(".dialogInner").filter({ hasText: /Save failed|Save conflict/i });
+    try {
+        await first.goto(url);
+        await gameStart(first, ".playButton");
+        await exit(first);
+        await first.locator(".continueButton").waitFor();
+        await gameStart(first, ".continueButton");
+        const before = await saves();
+        const autosave = first.waitForEvent("console", {
+            predicate: msg => msg.text().includes("Saving automatically"), timeout: 15000,
+        });
+        await first.evaluate(() => {
+            const put = IDBObjectStore.prototype.put;
+            const now = Date.now;
+            IDBObjectStore.prototype.put = function(value, key) {
+                const request = put.call(this, value, key);
+                if (JSON.parse(key)[2] === "savegames.bin") {
+                    IDBObjectStore.prototype.put = put;
+                    this.transaction.abort();
+                }
+                return request;
+            };
+            // Advance wall time only. The engine still runs its real autosave loop.
+            Date.now = () => now() + 180000;
+        });
+        await autosave;
+        await warning(first).waitFor({ timeout: 15000 });
+        const rolledBack = JSON.stringify(await saves()) === JSON.stringify(before);
+        assert(rolledBack, "Autosave body changed after index abort");
+        await warning(first).locator("button.good").click();
+        const other = await context.newPage();
+        await other.goto(url);
+        await gameStart(other, ".continueButton");
+        await first.bringToFront();
+        await exit(first);
+        await first.locator(".continueButton").waitFor();
+        const winner = await saves();
+        assert.notDeepEqual(winner, before);
+        await other.bringToFront();
+        await exit(other);
+        await warning(other).or(other.locator(".continueButton")).first().waitFor();
+        assert.deepEqual(await saves(), winner, "Stale tab overwrote committed data");
+        assert(await warning(other).isVisible());
+        const downloading = other.waitForEvent("download");
+        await warning(other).locator("button.good").click();
+        const recovery = await downloading;
+        assert.equal(recovery.suggestedFilename(), "recovery.bin");
+        const restored = decode(gunzipSync(await fs.readFile(await recovery.path())));
+        assert(restored.dump.entities.length > 0);
+        assert.deepEqual(await saves(), winner);
+        console.log("PASS: interrupted autosave rolls back, retry succeeds and stale tab cannot overwrite");
+
+        // Import the recovery snapshot in another tab, then rename the original
+        // from a menu that has never seen the second slot.
+        await other.reload();
+        const chooser = other.waitForEvent("filechooser");
+        await other.locator(".importButton").click();
+        await (await chooser).setFiles(await recovery.path());
+        await other.locator(".savegame").nth(1).waitFor();
+        await first.bringToFront();
+        await first.locator(".renameGame").first().click();
+        await first.locator('input[data-formid="nameInput"]').fill("Original");
+        await first.locator(".dialogInner button.good").click();
+        await first.locator(".savegame").filter({ hasText: "Original" }).waitFor();
+        await first.reload();
+        await first.locator(".savegame").nth(1).waitFor();
+        const merged = await saves();
+        assert.equal(merged.length, 3);
+        assert.equal(await first.locator(".savegame").filter({ hasText: "Original" }).count(), 1);
+        console.log("PASS: recovered import and concurrent rename preserve both slots");
+
+        // A failed preload cannot replace an unreadable index with an empty one.
+        const key = merged.find(f => f.key[2] === "savegames.bin").key;
+        await first.evaluate(async key => {
+            const db = await new Promise((resolve, reject) => {
+                const request = indexedDB.open("shapez-ce-web", 1);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            const tx = db.transaction("files", "readwrite");
+            tx.objectStore("files").put(new Uint8Array([1, 2, 3]), JSON.stringify(key));
+            db.close();
+            await new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onabort = () => reject(tx.error);
+            });
+        }, key);
+        const damaged = await saves();
+        await first.reload();
+        await first.locator(".failureBox").waitFor();
+        assert.deepEqual(await saves(), damaged);
+        console.log("PASS: unreadable index leaves all stored bytes intact");
+    } finally {
+        await context.close();
+    }
+}
+
 (async () => {
     const browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
@@ -64,6 +169,7 @@ async function savedFiles(page) {
         if (response.url().startsWith(url) && response.status() >= 400) errors.push(response.status() + " " + response.url());
     });
     try {
+        await testConcurrentSaves(browser);
         await page.goto(url);
         await page.locator(".playButton").waitFor({ state: "visible", timeout });
         console.log("PASS: main menu");
@@ -217,15 +323,19 @@ async function savedFiles(page) {
             const menu = failurePage.locator("#ingame_HUD_SettingsMenu.visible button.menu");
             await menu.waitFor({ state: "visible", timeout });
             await failurePage.evaluate(() => {
-                const originalPut = IDBObjectStore.prototype.put;
-                window.__restoreSaveTest = () => { IDBObjectStore.prototype.put = originalPut; };
-                IDBObjectStore.prototype.put = function(value, key) {
-                    if (this.name === "files" && typeof key === "string" && /savegame-.*\.bin/.test(key)) {
-                        throw new DOMException("Injected test storage failure", "QuotaExceededError");
-                    }
-                    return originalPut.call(this, value, key);
-                };
+                const proto = IDBObjectStore.prototype;
+                const originals = { put: proto.put, add: proto.add };
+                window.__restoreSaveTest = () => Object.assign(proto, originals);
+                for (const [method, original] of Object.entries(originals)) {
+                    proto[method] = function(value, key) {
+                        if (this.name === "files" && typeof key === "string" && /savegame-.*\.bin/.test(key)) {
+                            throw new DOMException("Injected test storage failure", "QuotaExceededError");
+                        }
+                        return original.call(this, value, key);
+                    };
+                }
             });
+            const initialFiles = await savedFiles(failurePage);
             saveLogs.length = 0;
             await menu.click({ timeout });
             const warning = failurePage.locator(".dialogInner").filter({
@@ -236,6 +346,8 @@ async function savedFiles(page) {
             assert(saveLogs.some(line => line.includes("Failed to save:")), "Injected save failure was not reported");
             const failureIndex = saveLogs.findIndex(line => line.includes("Failed to save:"));
             assert(!saveLogs.slice(failureIndex + 1).some(line => line.includes("Saved!")), "False save success after failed write");
+            const onlySaves = files => files.filter(f => f.key[2].startsWith("savegame"));
+            assert.deepEqual(onlySaves(await savedFiles(failurePage)), onlySaves(initialFiles));
             assert.deepEqual(runtimeErrors, []);
             await failurePage.screenshot({ path: "web-test-results/save-failure.png" });
             await failurePage.evaluate(() => window.__restoreSaveTest());

@@ -152,10 +152,15 @@ puzzleMenu:
             Your puzzle autocompletes itself! Please make sure your constant producers are not directly delivering to your goal acceptors.
 
 dialogs:
+    renameFailed: Rename failed. Reload the save list and try again.
+    saveConflict:
+        title: Save conflict
+        desc: Another tab changed your saves. Export your progress before reloading, then import it as a separate save.
     saveWriteFailed:
         title: Save failed
         desc: Your latest progress could not be saved. The current game is still open. Free up storage or check your browser permissions, then try saving again.
     buttons:
+        exportSave: Export
         ok: OK
         delete: Delete
         cancel: Cancel

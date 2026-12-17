@@ -92,28 +92,49 @@ function fileKey(id: string, filename: string): string {
     return JSON.stringify([location.pathname.replace(/index\.html$/, ""), id, filename]);
 }
 
-// Prepare compressed bytes before opening the transaction. Both requests must
-// be queued synchronously, and a synchronous failure must also roll back.
+export class SaveConflict extends Error {
+    constructor() {
+        super("Save changed in another tab");
+    }
+}
+
+// Compression runs outside IndexedDB. Recheck the exact index read before
+// compression inside the same transaction as both writes.
 export async function commitBrowserSave(
     id: string,
     filename: string,
     contents: Uint8Array | undefined,
-    index: Uint8Array
+    index: Uint8Array,
+    expected: Uint8Array | undefined,
+    operation: "add" | "put" | "delete" | "rename"
 ): Promise<void> {
     const db = await openDatabase();
     return new Promise((resolve, reject) => {
         const tx = db.transaction("files", "readwrite");
+        const store = tx.objectStore("files");
+        const indexKey = fileKey(id, "savegames.bin");
+        const check = store.get(indexKey);
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error ?? new Error("Save transaction aborted"));
-        const store = tx.objectStore("files");
-        try {
-            if (contents) store.add(contents, fileKey(id, filename));
-            else store.delete(fileKey(id, filename));
-            store.put(index, fileKey(id, "savegames.bin"));
-        } catch (error) {
-            tx.abort();
-            reject(error);
-        }
+        check.onsuccess = () => {
+            try {
+                const actual = check.result;
+                if (actual?.length !== expected?.length ||
+                    expected?.some((byte, i) => actual[i] !== byte)) {
+                    throw new SaveConflict();
+                }
+                const key = fileKey(id, filename);
+                if (operation === "delete") store.delete(key);
+                else if (operation !== "rename") {
+                    if (!contents) throw new Error("Missing save contents");
+                    store[operation](contents, key);
+                }
+                store.put(index, indexKey);
+            } catch (error) {
+                tx.abort();
+                reject(error);
+            }
+        };
     });
 }
 
