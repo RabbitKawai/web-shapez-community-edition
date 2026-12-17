@@ -49,6 +49,7 @@ let timerId = 0;
 const stubs = {
     "./config": { globalConfig: config }, "../core/config": { globalConfig: config },
     "./logging": { Logger }, "../core/logging": { Logger },
+    "../../core/logging": { Logger },
     "./web_performance": { isCanvasCacheLimited: () => true },
     "./map": { BaseMap: class {} },
     "../savegame/serialization": { BasicSerializableObject: class {}, types: {} },
