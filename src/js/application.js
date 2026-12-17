@@ -170,8 +170,10 @@ export class Application {
                 if (event.pointerType === "touch" || event.pointerType === "pen") {
                     if (event.type === "pointerdown") this.lastInputMode = "touch";
                 } else if (event.pointerType === "mouse" &&
-                    !event.sourceCapabilities?.firesTouchEvents &&
-                    (event.type === "pointerdown" || event.movementX || event.movementY)) {
+                    !event.sourceCapabilities?.firesTouchEvents) {
+                    // A genuine mouse pointermove can report zero movementX/Y,
+                    // especially on its first event after another input device.
+                    // Pointer type identifies the device without relying on deltas.
                     this.lastInputMode = "keyboard-mouse";
                 }
             };

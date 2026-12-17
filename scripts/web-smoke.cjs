@@ -384,22 +384,7 @@ async function savedFiles(page) {
                 const toolbar = row?.parentElement;
                 return toast && toolbar && toast.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1;
             }, null, { timeout: 15000 });
-            await mobilePage.mouse.move(420, 120);
-            await controls.waitFor({ state: "hidden", timeout: 15000 });
-            await mobilePage.touchscreen.tap(420, 120);
-            await controls.waitFor({ state: "visible", timeout: 15000 });
-            await mobilePage.keyboard.press("Shift");
-            await controls.waitFor({ state: "hidden", timeout: 15000 });
-            await mobilePage.touchscreen.tap(420, 120);
-            await controls.waitFor({ state: "visible", timeout: 15000 });
-            await erase.tap({ timeout: 15000 });
-            assert.equal(await erase.getAttribute("aria-pressed"), "true");
-            await mobilePage.mouse.move(425, 125);
-            await controls.waitFor({ state: "hidden", timeout: 15000 });
-            assert.equal(await erase.getAttribute("aria-pressed"), "false");
-            await mobilePage.touchscreen.tap(420, 120);
-            await controls.waitFor({ state: "visible", timeout: 15000 });
-            console.log("PASS: shared toolbar styling, notification clearance and hybrid input visibility");
+            console.log("PASS: shared toolbar styling and notification clearance");
             await mobilePage.locator("#ingame_HUD_GameMenu .settings").tap({ timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible").waitFor({ state: "visible", timeout: 15000 });
             await mobilePage.locator("#ingame_HUD_SettingsMenu.visible button.continue").tap({ timeout: 15000 });
@@ -414,6 +399,66 @@ async function savedFiles(page) {
             throw error;
         } finally {
             await mobile.close();
+        }
+
+        // Mobile emulation changes browser input semantics. Test a convertible
+        // Chromebook separately with desktop layout and real touch capability.
+        const hybrid = await browser.newContext({
+            locale: "en-US", viewport: { width: 1280, height: 800 },
+            hasTouch: true, isMobile: false, deviceScaleFactor: 1,
+            userAgent: "Mozilla/5.0 (X11; CrOS x86_64 16000.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        });
+        try {
+            const hybridPage = await hybrid.newPage();
+            const hybridErrors = [];
+            hybridPage.on("pageerror", error => hybridErrors.push(String(error)));
+            await hybridPage.addInitScript(() => {
+                window.__inputTestEvents = [];
+                for (const type of ["pointerdown", "pointermove", "touchstart", "keydown"]) {
+                    document.addEventListener(type, e => {
+                        window.__inputTestEvents.push({
+                            type, pointer: e.pointerType, x: e.clientX, y: e.clientY,
+                            touchGenerated: e.sourceCapabilities?.firesTouchEvents,
+                            movementX: e.movementX, movementY: e.movementY
+                        });
+                        if (window.__inputTestEvents.length > 40) window.__inputTestEvents.shift();
+                    }, { capture: true, passive: true });
+                }
+            });
+            await hybridPage.goto(url);
+            await gameStart(hybridPage, ".playButton");
+            const controls = hybridPage.locator("#ingame_HUD_TouchControls");
+            await controls.waitFor({ state: "attached", timeout: 15000 });
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            await hybridPage.touchscreen.tap(640, 400);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            await hybridPage.mouse.move(650, 410);
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            await hybridPage.touchscreen.tap(640, 400);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            await hybridPage.keyboard.press("Shift");
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            await hybridPage.touchscreen.tap(640, 400);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            const erase = controls.locator(".touch-erase");
+            await erase.tap({ timeout: 15000 });
+            assert.equal(await erase.getAttribute("aria-pressed"), "true");
+            await hybridPage.mouse.move(660, 420);
+            await controls.waitFor({ state: "hidden", timeout: 15000 });
+            assert.equal(await erase.getAttribute("aria-pressed"), "false");
+            await hybridPage.touchscreen.tap(640, 400);
+            await controls.waitFor({ state: "visible", timeout: 15000 });
+            assert.deepEqual(hybridErrors, []);
+            console.log("PASS: convertible desktop touch/mouse/keyboard transitions and erase reset");
+        } catch (error) {
+            const page = hybrid.pages()[0];
+            if (page) {
+                console.log("Hybrid input trace:", JSON.stringify(await page.evaluate(() => window.__inputTestEvents).catch(() => [])));
+                await page.screenshot({ path: "web-test-results/hybrid-failure.png" }).catch(() => {});
+            }
+            throw error;
+        } finally {
+            await hybrid.close();
         }
 
         for (const localeTest of [
