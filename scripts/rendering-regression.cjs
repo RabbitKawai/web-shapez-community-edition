@@ -721,3 +721,62 @@ assert.deepEqual([2, 24].map(traceTransport), [
     "13be7e33e9c5ad15a4cbec0b186c4657d9c3be8d7fc42b8340599e110922b4ab",
 ]);
 console.log("PASS: deterministic belt intake, congestion, release, upgrade and drain");
+
+// Isolate path edits from map lookup. Both segments and the merged path use
+// the engine's real curved lengths, split, extension and compression logic.
+{
+    const { BeltPath: EditablePath } = load("src/js/game/belt_path.js");
+    EditablePath.prototype.computeAcceptingEntityAndSlot = () => ({});
+    EditablePath.prototype.computeBounds = () => null;
+    const entities = ["top", "left", "top", "right", "top"].map(direction => ({
+        components: { Belt: Object.assign(Object.create(BeltComponent.prototype), { direction }) },
+    }));
+    const root = { hubGoals: { getBeltBaseSpeed: () => 4 }, dynamicTickrate: { deltaSeconds: 1 / 60 } };
+    const path = new EditablePath(root, entities.slice());
+    const near = (a, b) => assert(Math.abs(a - b) < 1e-10, a + " != " + b);
+    function check(segment, expected) {
+        let position = segment.spacingToFirstItem;
+        assert.equal(segment.items.length, expected.length);
+        segment.items.forEach(([distance, item], i) => {
+            assert.equal(item, expected[i][1]);
+            near(position, expected[i][0]);
+            position += distance;
+        });
+        near(position, segment.totalLength);
+        near(segment.totalLength, segment.computeTotalLength());
+        for (const e of segment.entityPath) assert.equal(e.components.Belt.assignedPath, segment);
+    }
+    path.spacingToFirstItem = 0.5;
+    path.items = [[0.8, "a"], [0.7, "b"], [1.1, "removed"], [0.9, "c"], [0.56, "d"]];
+    const tail = path.deleteEntityOnPathSplitIntoTwo(entities[2]);
+    assert.equal(entities[2].components.Belt.assignedPath, null);
+    check(path, [[0.5, "a"], [1.3, "b"]]);
+    check(tail, [[0.32, "c"], [1.22, "d"]]);
+    path.extendOnEnd(entities[2]);
+    path.extendByPath(tail);
+    check(path, [[0.5, "a"], [1.3, "b"], [3.1, "c"], [4, "d"]]);
+    const delivered = [];
+    path.boundAcceptor = item => { delivered.push(item); return true; };
+    for (let i = 0; i < 300; i++) path.update();
+    assert.deepEqual(delivered, ["d", "c", "b", "a"]);
+    check(path, []);
+    console.log("PASS: curved path split, removed item, reconnection, transfer and drain");
+}
+
+// Re-serializing a saved distance must not shave another 0.0001 tile off it.
+{
+    const utils = load("src/js/core/utils.js");
+    stubs["../core/utils"] = utils;
+    const { TypePositiveNumber, TypeNumber } = load("src/js/savegame/serialization_data_types.js");
+    const distance = new TypePositiveNumber();
+    const signed = new TypeNumber();
+    for (let i = 0; i <= 20000; i++) {
+        const saved = i / 10000;
+        assert.equal(distance.serialize(saved), saved);
+        assert.equal(signed.serialize(-saved), -saved);
+        const between = (i + 0.75) / 10000;
+        assert.equal(distance.serialize(between), saved);
+        assert.equal(signed.serialize(-between), -(i + 1) / 10000);
+    }
+    console.log("PASS: repeated save precision and floor semantics between four-decimal values");
+}

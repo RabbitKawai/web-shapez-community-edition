@@ -63,3 +63,24 @@ Mixed factories use 25-entity independent modules, cycling through cutter, rotat
 Mixed run 50023270636 and CI 50023282374 passed. At 4x slowdown, two-run mean FPS for 1k/5k/10k buildings: 27.63/27.02/25.01, simulation ratio near 1.0. All 334 processors, 401 sinks and 66 wire networks active in the 10k fixture. The 10k 4x profile measured belt logic 1.065 ms/tick, processor logic 0.278 ms/tick, map resources 1.012 ms/frame. This is an independent-module workload, not a complete connected factory; renderer fixed near the first module.
 
 Web high-quality resource rendering now scans only the chunk tile range that can intersect the visible rectangle, with a conservative full item-diameter overscan. Original per-icon clipping, coordinates, occupancy checks, draw order, background and quality remain unchanged. Native/modded edition defaults to the old scan; low-quality patch rendering is untouched. No persistent caches or save changes. Normal CI compares visible draw commands and state; isolated benchmark compares actual color and shape pixels at three fractional/edge views. Largest mixed scenario compares bounded and legacy scan at native and 4x slowdown, with two repetitions in alternating order and equal profiling overhead. No performance claim until the paired results are available. Belt simulation algorithm remains unchanged pending deterministic state-equivalence work.
+
+## Connected production and save checks
+
+From the disposable benchmark checkout prepared above, run `node scripts/benchmark/connected.cjs` with the same RUNNER_TEMP as the other runner. It serves build/ on an ephemeral loopback port and refuses a bundle without the isolated database marker. The browser starts in a fresh profile. CI runs 30 seconds. Use `CONNECTED_SECONDS=3600 node scripts/benchmark/connected.cjs` for an hour. Keep the runner alive until the resume check finishes.
+
+The 1,000-building fixture routes both cutter outputs through separate rotators and then to trash. It uses the normal placement, processing, transport and three belt upgrades with synthetic feed items. Six wire networks switch color every 60 ticks. Check all 89 machines and sinks for activity, delivered items and signal propagation. The sensor counts matching receiver values before each requested switch. A fixed camera stays at zoom 1. No automatic save override or frame history is used. Heap samples are browser estimates and buffer accounting excludes other GPU allocations.
+
+Inspect `benchmark-results/connected-<seconds>.json` and the matching PNG. The last manual save is followed by reload and resume. Before the first tick, compare serialized belt paths, upgrade levels, processor output slots, ejector states and constant signals with the stored dump. The upstream ItemProcessor schema persists nextOutputSlot only. Inputs and ongoing charges cannot be recovered from this format. Preserve version 1010 unless a migration is designed and tested. Repeated map travel, background suspension and save switching need separate coverage.
+
+## Shared belt speed experiment, 2026-12-17
+
+A disposable variant computed belt movement once per system update and passed it to paths. The unchanged baseline and variant were profiled in one isolated Chromium 160 build with 10,000 mixed buildings, 12 s warmup and 15 s measurement. Order was AB, BA, AB at each rate. The viewport was 1280×800 at DPR 2, zoom 1, native textures and 60 Hz. Ryzen 5 7500F with 2-core and 4 GiB hints. A separate stability test was active, so scheduling noise is possible.
+
+| CPU | Baseline ms/tick | Shared ms/tick | Profiled FPS, baseline / shared |
+|---|---|---|---|
+| Native | 0.2803, 0.2936, 0.2862 | 0.2571, 0.2553, 0.2636 | 60.00 / 60.00 |
+| 4× slowdown | 0.7127, 0.7497, 0.7390 | 0.7602, 0.6615, 0.7757 | 32.34 / 32.82 |
+
+All 12 arms activated 334 processors and 66 networks. Simulation ratios stayed within 0.1% of real time. The candidate slowed two of three throttled pairs and the mean difference at 4× was 0.0013 ms/tick. No production movement change was retained. These instrumented runs do not establish a frame-rate gain or Chromebook performance.
+
+For an instrumented 12 s warmup and 15 s sample with connected cutter and rotator paths, run `CONNECTED_PROFILE=1 node scripts/benchmark/connected.cjs`. This uses default upgrades and the normal profiling harness. Use separate runs to check timing variability. For a lifecycle diagnostic, run `CONNECTED_CYCLES=8 node scripts/benchmark/connected.cjs`. It alternates two saves, moves the camera, changes zoom, places and removes temporary belts, switches pages and checks the menu after game teardown. It explicitly requests Chromium garbage collection only after exiting each game. Inspect the hidden field before interpreting a page switch as a background transition.

@@ -12,7 +12,9 @@ assert(state.includes(anchor) && !state.includes("installWebBenchmark"), "Unexpe
 assert(storage.includes('indexedDB.open("shapez-ce-web", 1)'), "Unexpected browser storage source");
 assert(!fs.existsSync(target), "Benchmark module already present");
 fs.copyFileSync("scripts/benchmark/fixture.js", target);
-fs.writeFileSync(statePath, 'import { installWebBenchmark } from "../game/web_benchmark";\n' +
-    state.replace(anchor, anchor + "\n            installWebBenchmark(this.core);"));
+const resume = "            this.core.root.logicInitialized = true;";
+assert(state.includes(resume), "Unexpected first tick source");
+fs.writeFileSync(statePath, 'import { installWebBenchmark, checkRestoredFactory } from "../game/web_benchmark";\n' +
+    state.replace(resume, "            if (!this.core.root.gameIsFresh) checkRestoredFactory(this.core.root);\n" + resume).replace(anchor, anchor + "\n            installWebBenchmark(this.core);"));
 fs.writeFileSync(storagePath, storage.replace('indexedDB.open("shapez-ce-web", 1)', 'indexedDB.open("shapez-ce-benchmark-v1", 1)'));
 console.log("Prepared isolated benchmark build with separate IndexedDB namespace");

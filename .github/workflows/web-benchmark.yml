@@ -79,6 +79,7 @@ jobs:
             sleep 1
           done
           node scripts/benchmark/run.cjs
+          node scripts/benchmark/connected.cjs
       - name: Upload measurements and screenshots
         if: always()
         uses: actions/upload-artifact@v4

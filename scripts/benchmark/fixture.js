@@ -107,7 +107,7 @@ function createFixture(root, buildings, laneLength = LANE_LENGTH) {
 
 // Mixed workload: use real building slot geometry, placement and processing.
 // Synthetic belt sources are the only substitute for an actual raw-material mine.
-function createMixedFixture(root, buildings) {
+function createMixedFixture(root, buildings, connected = false) {
     requireTest(root.entityMgr.entities.size === 1 && root.gameMode.hasHub(), "Start a fresh regular game");
     requireTest(buildings >= 1000 && buildings <= 10000 && buildings % 25 === 0, "Mixed size must be 1000-10000");
     const started = performance.now();
@@ -157,6 +157,17 @@ function createMixedFixture(root, buildings) {
                 const sx = x + slot.pos.x, sy = y + slot.pos.y;
                 const sink = place(trash, sx + dx * (outputLength + 1), sy + dy * (outputLength + 1));
                 sinks.push(sink);
+                // Keep the building count fixed. Route each cutter output through
+                // a rotator between two one-tile paths before reaching the sink.
+                if (connected && kind === 0) {
+                    const downstream = place(processors[1], sx + dx*2, sy + dy*2, rotation);
+                    machines.push(downstream);
+                    const id = downstream.components.ItemProcessor.type;
+                    moduleCounts[id] = (moduleCounts[id] || 0) + 1;
+                    routes.push({ first: place(belt, sx + dx*3, sy + dy*3, rotation), target: sink, length: 1 });
+                    routes.push({ first: place(belt, sx + dx, sy + dy, rotation), target: downstream, length: 1 });
+                    continue;
+                }
                 let first;
                 for (let k = outputLength; k >= 1; k--) first = place(belt, sx + dx*k, sy + dy*k, rotation);
                 routes.push({ first, target: sink, length: outputLength });
@@ -344,6 +355,30 @@ function verifyResourcePixels(root) {
     return { cases: views.length, identicalPixels: true };
 }
 
+// Called before the first simulation tick on resume in the isolated build.
+// Compare only fields that CE persists. In-flight processor charges are transient.
+export function checkRestoredFactory(root) {
+    const dump = root.savegame.getCurrentDump();
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const paths = root.systemMgr.systems.belt.serializePaths();
+    const report = {
+        entities: root.entityMgr.entities.size, paths: paths.length,
+        beltsMatch: same(paths, dump.beltPaths),
+        upgradesMatch: same(root.hubGoals.upgradeLevels, dump.hubGoals.upgradeLevels),
+        checked: {}, mismatches: 0,
+    };
+    for (const saved of dump.entities) {
+        const entity = root.entityMgr.entities.get(saved.uid);
+        if (!entity) { report.mismatches++; continue; }
+        for (const id of ["ItemProcessor", "ItemEjector", "ConstantSignal"]) {
+            if (!saved.components[id]) continue;
+            report.checked[id] = (report.checked[id] || 0) + 1;
+            if (!same(entity.components[id]?.serialize(), saved.components[id])) report.mismatches++;
+        }
+    }
+    window.__restoredFactory = report;
+}
+
 export function installWebBenchmark(core) {
     const root = core.root;
     let used = false;
@@ -377,9 +412,9 @@ export function installWebBenchmark(core) {
     async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH, scenario = "belts", resourceRange = "bounded" } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
-        requireTest(["belts", "mixed"].includes(scenario), "Unsupported scenario");
+        requireTest(["belts", "mixed", "connected"].includes(scenario), "Unsupported scenario");
         requireTest(["bounded", "legacy"].includes(resourceRange), "Unsupported resource range");
-        requireTest(scenario !== "mixed" || (buildings >= 1000 && buildings <= 10000), "Mixed size must be 1000-10000");
+        requireTest(scenario === "belts" || (buildings >= 1000 && buildings <= 10000), "Mixed size must be 1000-10000");
         requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
         requireTest(scheduler === "bounded" || scheduler === "legacy", "Unsupported scheduler");
         requireTest(itemCulling === "tile" || itemCulling === "legacy", "Unsupported item culling");
@@ -471,8 +506,8 @@ export function installWebBenchmark(core) {
                     return originalAlignedDraw.apply(this, args);
                 };
             }
-            const mixed = scenario === "mixed";
-            const factory = mixed ? createMixedFixture(root, buildings) : createFixture(root, buildings, laneLength);
+            const mixed = scenario !== "belts";
+            const factory = mixed ? createMixedFixture(root, buildings, scenario === "connected") : createFixture(root, buildings, laneLength);
             const { paths, setupMs } = factory;
             const feeds = mixed ? factory.feeds : paths.map(path => ({ path, item: factory.item }));
             if (mixed) {
@@ -584,7 +619,7 @@ export function installWebBenchmark(core) {
             }
             const settings = root.app.settings.getAllSettings();
             return {
-                schema: 1, scenario: mixed ? "mixed-factory-v1" : laneLength === LANE_LENGTH ? "belt-trash-lanes-v1" : "long-belt-trash-lanes-v1",
+                schema: 1, scenario: scenario === "connected" ? "connected-factory-v1" : mixed ? "mixed-factory-v1" : laneLength === LANE_LENGTH ? "belt-trash-lanes-v1" : "long-belt-trash-lanes-v1",
                 buildings, lanes: paths.length, laneLength: mixed ? null : laneLength, seed: SEED, mixedActivity,
                 setupMs, warmupMs, elapsedMs, fps: draws.length * 1000 / elapsedMs,
                 ticksPerSecond: ticks.length * 1000 / elapsedMs,
@@ -632,7 +667,77 @@ export function installWebBenchmark(core) {
         }
     }
 
-    window.__shapezBenchmark = { run };
+    function startConnected() {
+        requireTest(!used, "Fresh game required");
+        used = true;
+        const goals = root.hubGoals;
+        for (const tier of root.gameMode.getUpgrades().belt.slice(0, 3)) {
+            for (const cost of tier.required) goals.storedShapes[cost.shape] = cost.amount;
+            requireTest(goals.tryUnlockUpgrade("belt"), "Belt upgrade failed");
+        }
+        const factory = createMixedFixture(root, 1000, true);
+        const tick = core.boundInternalTick;
+        const active = new Set();
+        const sinks = new Set(factory.sinks);
+        const processors = root.systemMgr.systems.itemProcessor;
+        const charge = processors.startNewCharge;
+        let ticks = 0, delivered = 0, changes = 0, saves = 0;
+        root.signals.gameSaved.add(() => saves++);
+        processors.startNewCharge = function(entity) {
+            active.add(entity.uid);
+            if (sinks.has(entity)) delivered++;
+            return charge.call(this, entity);
+        };
+        core.boundInternalTick = () => {
+            for (const feed of factory.feeds) feed.path.tryAcceptItem(feed.item);
+            if (++ticks % 60 === 0) {
+                for (const { provider, receiver } of factory.signals) {
+                    const component = provider.components.ConstantSignal;
+                    const network = receiver.components.WiredPins.slots[0].linkedNetwork;
+                    if (network?.hasValue() && network.currentValue.equals(component.signal)) changes++;
+                    component.signal = component.signal === COLOR_ITEM_SINGLETONS.red ?
+                        COLOR_ITEM_SINGLETONS.blue : COLOR_ITEM_SINGLETONS.red;
+                }
+            }
+            return tick();
+        };
+        // No per-frame arrays, and the normal automatic save loop remains enabled.
+        window.__shapezBenchmark.sample = () => ({
+            ...snapshot(root), ticks, saves, delivered, changes, networks: factory.signals.length,
+            expected: factory.machines.length + factory.sinks.length,
+            active: [...factory.machines, ...factory.sinks].filter(e => active.has(e.uid)).length,
+            inFlight: factory.machines.reduce((n, e) => n + e.components.ItemProcessor.ongoingCharges.length, 0),
+            upgrade: goals.getUpgradeLevel("belt"), domNodes: document.getElementsByTagName("*").length,
+        });
+        return { pixels: verifyPixelAlignment(), resources: verifyResourcePixels(root) };
+    }
+    async function editAndExplore(step) {
+        // Negative coordinates keep the temporary lane away from the mixed factory.
+        const origin = new Vector(-128 - step * 64, -128);
+        const camera = root.camera;
+        camera.setDesiredCenter(origin.multiplyScalar(globalConfig.tileSize));
+        camera.setDesiredZoom(step % 2 ? 0.75 : 1.25);
+        const belt = gMetaBuildingRegistry.findByClass(MetaBeltBuilding);
+        const count = root.entityMgr.entities.size;
+        const lane = [];
+        const begin = performance.now();
+        for (let i = 0; i < 24; i++) {
+            const entity = root.logic.tryPlaceBuilding({
+                origin: new Vector(origin.x + i, origin.y), rotation: 90,
+                originalRotation: 90, rotationVariant: 0, variant: defaultBuildingVariant, building: belt,
+            });
+            requireTest(entity, "Temporary belt placement failed");
+            lane.push(entity);
+        }
+        const buildMs = performance.now() - begin;
+        await wait(1500);
+        requireTest(root.entityMgr.entities.size === count + lane.length, "Missing temporary belts");
+        const remove = performance.now();
+        for (const entity of lane) requireTest(root.logic.tryDeleteBuilding(entity), "Belt removal failed");
+        requireTest(root.entityMgr.entities.size === count, "Temporary entities retained");
+        return { buildMs, removeMs: performance.now() - remove, ...snapshot(root) };
+    }
+    window.__shapezBenchmark = { run, startConnected, editAndExplore };
     runButton.addEventListener("click", async () => {
         try {
             const scenario = scenarioSelect.value;
