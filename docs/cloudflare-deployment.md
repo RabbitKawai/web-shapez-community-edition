@@ -21,3 +21,7 @@ The source branch remains web-port until the PR is merged. Change the publish jo
 ## Distribution
 
 The matching shapez-ce-source archive is generated in CI. Check rights for individual assets and arrange corresponding source access for recipients under GPL. A private CI artifact alone does not satisfy public source distribution requirements.
+
+### Release evidence
+
+The inspected bfe74a26 deployment tree contains public/LICENSE and public/BUILD_COMMIT.txt. No matching source archive was found in that tree. The repository is private. Before claiming public source availability, verify anonymous download of the matching source, build scripts and notices from a link visible to players. Record the URL and source SHA alongside the release. Review [GPLv3 section 6(d)](https://gcc.gnu.org/onlinedocs/libstdc++/manual/appendix_gpl.html) and document separate permissions for artwork, fonts and music. Do not change repository visibility or publish a private archive as part of this check.

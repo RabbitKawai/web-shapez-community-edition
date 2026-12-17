@@ -135,6 +135,7 @@ export class MainMenuState extends GameState {
      * Asks the user to import a savegame
      */
     async requestImportSavegame() {
+        if (this.showSaveLimitIfFull()) return;
         const closeLoader = this.dialogs.showLoadingDialog();
         await waitNextFrame();
 
@@ -589,7 +590,14 @@ export class MainMenuState extends GameState {
         );
     }
 
+    showSaveLimitIfFull() {
+        if (!this.app.savegameMgr.isWebSaveListFull()) return false;
+        this.dialogs.showWarning(T.dialogs.saveLimit.title, T.dialogs.saveLimit.text);
+        return true;
+    }
+
     onPlayButtonClicked() {
+        if (this.showSaveLimitIfFull()) return;
         const savegame = this.app.savegameMgr.createNewSavegame();
 
         this.moveToState("InGameState", {

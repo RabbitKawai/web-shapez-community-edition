@@ -170,6 +170,10 @@ dialogs:
         continue: Continue
         playOffline: Play Offline
 
+    saveLimit:
+        title: Save limit reached
+        text: You can keep up to 30 saves. Export any save you want to keep before deleting one.
+
     importSavegameError:
         title: Import Error
         text: >-

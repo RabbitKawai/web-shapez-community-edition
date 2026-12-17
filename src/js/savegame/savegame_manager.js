@@ -8,6 +8,7 @@ import { Logger } from "../core/logging";
 import { ReadWriteProxy } from "../core/read_write_proxy";
 import { SavegameSerializer } from "./savegame_serializer";
 import { Savegame } from "./savegame";
+const maxSavegames = 30;
 const logger = new Logger("savegame_manager");
 
 /**
@@ -144,6 +145,10 @@ export class SavegameManager extends ReadWriteProxy {
         return null;
     }
 
+    isWebSaveListFull() {
+        return this.storage.supportsAtomicSaveChanges && this.currentData.savegames.length >= maxSavegames;
+    }
+
     /**
      * Creates a new savegame
      * @returns {Savegame}
@@ -175,7 +180,7 @@ export class SavegameManager extends ReadWriteProxy {
     async importSavegame(data) {
         if (this.storage.supportsAtomicSaveChanges) {
             const games = this.currentData.savegames;
-            if (games.length >= 30) throw new Error("Save limit reached (30)");
+            if (this.isWebSaveListFull()) throw new Error("Save limit reached (30)");
             const internalId = this.generateInternalId();
             const metadata = {
                 internalId, lastUpdate: Date.now(), version: Savegame.getCurrentVersion(),
@@ -243,7 +248,9 @@ export class SavegameManager extends ReadWriteProxy {
     sortSavegames() {
         this.currentData.savegames.sort((a, b) => b.lastUpdate - a.lastUpdate);
         let promiseChain = Promise.resolve();
-        while (this.currentData.savegames.length > 30) {
+        // Preserve every existing browser save, even if an older index exceeds the limit.
+        if (this.storage.supportsAtomicSaveChanges) return promiseChain;
+        while (this.currentData.savegames.length > maxSavegames) {
             const toRemove = this.currentData.savegames.pop();
 
             // Try to remove the savegame since its no longer available
@@ -275,7 +282,6 @@ export class SavegameManager extends ReadWriteProxy {
 
     initialize() {
         // First read, then directly write to ensure we have the latest data
-        // @ts-ignore
         return this.readAsync().then(() => {
             if (G_IS_DEV && globalConfig.debug.disableSavegameWrite) {
                 return Promise.resolve();

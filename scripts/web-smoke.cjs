@@ -161,6 +161,47 @@ async function savedFiles(page) {
         await page.goto(url);
         console.log("PASS: aborted deletion preserves both files, retry removes only the import");
 
+        await page.locator(".continueButton").waitFor();
+        const single = await saves();
+        const indexFile = single.find(f => f.key[2] === "savegames.bin");
+        const body = single.find(f => f.key[2] !== "savegames.bin");
+        const index = decode(gunzipSync(Buffer.from(indexFile.data)));
+        const copies = Array.from({ length: 29 }, () => ({
+            ...index.savegames[0], internalId: require("node:crypto").randomUUID(),
+        }));
+        index.savegames.push(...copies);
+        await page.evaluate(async ({ key, bytes, ids, data }) => {
+            const db = await new Promise((resolve, reject) => {
+                const request = indexedDB.open("shapez-ce-web", 1);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            const tx = db.transaction("files", "readwrite");
+            const store = tx.objectStore("files");
+            store.put(new Uint8Array(bytes), JSON.stringify(key));
+            for (const id of ids) {
+                store.add(new Uint8Array(data), JSON.stringify([key[0], key[1], "savegame-" + id + ".bin"]));
+            }
+            db.close();
+            await new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onabort = () => reject(tx.error);
+            });
+        }, { key: indexFile.key, bytes: Array.from(gzipSync(encode(index))),
+            ids: copies.map(game => game.internalId), data: body.data });
+        await page.reload();
+        await page.locator(".continueButton").waitFor();
+        const full = await saves();
+        assert.equal(full.length, 31);
+        for (const button of [".importButton", ".newGameButton"]) {
+            await page.locator(button).click();
+            const warning = page.locator(".dialogInner").filter({ hasText: "Save limit reached" });
+            await warning.waitFor({ timeout: 10000 });
+            await warning.locator("button.good").click();
+            assert.deepEqual(await saves(), full);
+        }
+        console.log("PASS: full save list survives import and new game attempts");
+
         const failureContext = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
         try {
             const failurePage = await failureContext.newPage();

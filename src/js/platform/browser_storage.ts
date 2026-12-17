@@ -117,7 +117,7 @@ export async function commitBrowserSave(
     });
 }
 
-export async function browserFsJob(id: string, job: BrowserFsJob): Promise<any> {
+export async function browserFsJob(id: string, job: BrowserFsJob): Promise<Uint8Array | void> {
     const filename = job.filename ?? "";
     const key = fileKey(id, filename);
     switch (job.type) {
