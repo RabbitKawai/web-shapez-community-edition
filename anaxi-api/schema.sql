@@ -27,3 +27,11 @@ CREATE TABLE IF NOT EXISTS backups (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS backups_owner_game ON backups(user_id, game_id, created_at DESC);
+
+-- D1-backed immutable save payloads. Each row stays below D1's 2 MB limit.
+CREATE TABLE IF NOT EXISTS backup_chunks (
+    backup_id TEXT NOT NULL REFERENCES backups(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL CHECK(chunk_index >= 0),
+    payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 524288),
+    PRIMARY KEY (backup_id, chunk_index)
+);
