@@ -189,10 +189,11 @@ export function installWebBenchmark(core) {
     panel.append(label, select, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched" } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded" } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
         requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
+        requireTest(scheduler === "bounded" || scheduler === "legacy", "Unsupported scheduler");
         requireTest(Number.isFinite(warmupMs) && warmupMs >= 1000 && warmupMs <= 60000, "Invalid warmup");
         requireTest(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 3600000, "Invalid sample duration");
         requireTest(!document.hidden && !root.hud.shouldPauseGame(), "Keep game visible and unpaused.");
@@ -204,10 +205,15 @@ export function installWebBenchmark(core) {
         const originalAutosave = root.automaticSave.update;
         const originalTick = core.boundInternalTick;
         const originalDraw = core.draw;
+        const originalCatchup = root.time.usesWebCatchup;
+        const originalAddBudget = root.time.internalAddDeltaToBudget;
+        const originalPerformTicks = root.time.performTicks;
         const originalAlignedDraw = StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped;
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
         let accepted = 0;
         const ticks = [], draws = [], intervals = [];
+        const callbackDeltas = [], callbackTicks = [], backlog = [];
+        let incomingMs = 0, discardedMs = 0;
         const stageTotals = {};
         const restoreStages = [];
         const instrument = (obj, method, name) => {
@@ -232,6 +238,27 @@ export function installWebBenchmark(core) {
         document.addEventListener("visibilitychange", onHidden);
         try {
             const pixelAlignment = verifyPixelAlignment();
+            // Scheduler A/B changes only the queue policy. Both arms use the
+            // same production render code and the same measurement wrappers.
+            root.time.usesWebCatchup = () => scheduler === "bounded" && originalCatchup.call(root.time);
+            root.time.internalAddDeltaToBudget = function (delta, catchup) {
+                const before = this.logicTimeBudget;
+                originalAddBudget.call(this, delta, catchup);
+                if (measuring) {
+                    incomingMs += delta;
+                    discardedMs += Math.max(0, before + delta - this.logicTimeBudget);
+                }
+            };
+            root.time.performTicks = function (delta, update) {
+                const before = ticks.length;
+                const result = originalPerformTicks.call(this, delta, update);
+                if (measuring) {
+                    callbackDeltas.push(delta);
+                    callbackTicks.push(ticks.length - before);
+                    backlog.push(this.logicTimeBudget);
+                }
+                return result;
+            };
             // Benchmark-only switch: compare exactly the preceding production
             // implementation (matrix cache, per-sprite restore) with batching.
             if (profile) {
@@ -308,7 +335,12 @@ export function installWebBenchmark(core) {
                 tickRate: root.dynamicTickrate.currentTickRate,
                 frameIntervalMs: summarize(intervals), drawCpuMs: summarize(draws), logicTickMs: summarize(ticks),
                 syntheticItemsAccepted: accepted, saveMs, before, after,
-                pixelAlignment, profile, variant,
+                pixelAlignment, profile, variant, scheduler,
+                logicBudget: { incomingMs, discardedMs,
+                    discardRatio: incomingMs ? discardedMs / incomingMs : 0,
+                    callbackIntervalMs: summarize(callbackDeltas),
+                    ticksPerCallback: summarize(callbackTicks),
+                    remainingBacklogMs: summarize(backlog) },
                 stageCpu: profile ? Object.fromEntries(Object.entries(stageTotals).map(([name, value]) => [
                     name, { ...value, msPerFrame: value.totalMs / draws.length,
                         msPerTick: name.startsWith("logic:") ? value.totalMs / ticks.length : null }
@@ -332,6 +364,9 @@ export function installWebBenchmark(core) {
                 core.boundInternalTick = originalTick;
                 core.draw = originalDraw;
                 root.automaticSave.update = originalAutosave;
+                root.time.usesWebCatchup = originalCatchup;
+                root.time.internalAddDeltaToBudget = originalAddBudget;
+                root.time.performTicks = originalPerformTicks;
                 panel.hidden = false;
             }
         }

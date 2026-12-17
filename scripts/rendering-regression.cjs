@@ -54,7 +54,7 @@ const stubs = {
     "./map": { BaseMap: class {} },
     "../savegame/serialization": { BasicSerializableObject: class {}, types: {} },
 };
-function load(path) {
+function load(path, overrides = {}) {
     const code = ts.transpileModule(fs.readFileSync(path, "utf8"), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
     }).outputText;
@@ -66,7 +66,8 @@ function load(path) {
         Math: Object.assign(Object.create(Math), { radians: degrees => degrees * Math.PI / 180 }),
         DOMMatrix: TestMatrix, DOMPoint: TestPoint,
         setTimeout: (fn, ms) => { const id = ++timerId; pendingTimers.set(id, { fn, ms }); return id; },
-        clearTimeout: id => pendingTimers.delete(id)
+        clearTimeout: id => pendingTimers.delete(id),
+        ...overrides
     }, { filename: path });
     return exports;
 }
@@ -477,3 +478,71 @@ for (const simplifiedBelts of [false, true]) {
     }
 }
 console.log("PASS: actual belt chunk restores canvas transform on success and exceptions in both quality modes");
+
+
+// Fixed-step scheduling regression: elapsed simulation time, not visual FPS,
+// is the contract. A deterministic clock models tick CPU cost.
+let schedulerClock = 0;
+stubs["../core/web_performance"] = { isWebEdition: true };
+const { GameTime } = load("src/js/game/game_time.js", { performance: { now: () => schedulerClock } });
+const makeTime = (rate = 60) => {
+    const root = {
+        app: { pageVisible: true },
+        hud: { shouldPauseGame: () => false },
+        dynamicTickrate: { currentTickRate: rate, deltaMs: 1000 / rate, deltaSeconds: 1 / rate }
+    };
+    return new GameTime(root);
+};
+for (const rate of [30, 60, 120, 240]) {
+    for (const fps of [60, 30, 20, 16, 10]) {
+        const time = makeTime(rate);
+        let ticks = 0, state = 0;
+        for (let frame = 0; frame < fps * 10; frame++) {
+            time.performTicks(1000 / fps, () => {
+                ticks++;
+                state = (state * 1664525 + 1013904223) >>> 0;
+                return true;
+            });
+        }
+        let expected = 0;
+        for (let i = 0; i < rate * 10; i++) expected = (expected * 1664525 + 1013904223) >>> 0;
+        assert.equal(ticks, rate * 10, "Fixed ticks at " + rate + " Hz, " + fps + " FPS");
+        assert.equal(state, expected);
+        assert(Math.abs(time.now() - 10) < 1e-8);
+    }
+}
+const legacyTime = makeTime();
+legacyTime.usesWebCatchup = () => false;
+for (let i = 0; i < 160; i++) legacyTime.performTicks(62.5, () => true);
+assert(legacyTime.now() < 8, "Original scheduler drops time below 20 FPS");
+const capped = makeTime();
+let processed = 0;
+capped.performTicks(5000, () => { processed++; return true; });
+assert.equal(processed, 8);
+assert(capped.logicTimeBudget <= 250 - 8 * 1000 / 60 + 1e-8);
+const expensive = makeTime();
+processed = 0;
+expensive.performTicks(200, () => { schedulerClock += 5; processed++; return true; });
+assert.equal(processed, 3, "Yield after the 12 ms soft budget");
+assert(expensive.logicTimeBudget > 100, "Unprocessed ticks remain queued");
+expensive.root.hud.shouldPauseGame = () => true;
+expensive.performTicks(100, () => { throw Error("Paused game ticked"); });
+assert.equal(expensive.logicTimeBudget, 0);
+expensive.root.hud.shouldPauseGame = () => false;
+expensive.root.app.pageVisible = false;
+expensive.performTicks(200, () => { throw Error("Visibility transition ticked"); });
+assert.equal(expensive.logicTimeBudget, 0);
+expensive.root.app.pageVisible = true;
+expensive.performTicks(200, () => { throw Error("Visibility transition ticked"); });
+assert.equal(expensive.logicTimeBudget, 0);
+expensive.performTicks(NaN, () => { throw Error("Invalid delta ticked"); });
+assert.equal(expensive.logicTimeBudget, 0);
+const stopped = makeTime();
+stopped.performTicks(100, () => false);
+assert.equal(stopped.now(), 0);
+const { GameTime: NativeGameTime } = load("src/js/game/game_time.js", { performance: { now: () => schedulerClock },
+    require: id => id === "../core/web_performance" ? { isWebEdition: false } : modules.get(id) || stubs[id] || {} });
+const native = new NativeGameTime(makeTime().root);
+native.performTicks(62.5, () => true);
+assert.equal(native.now(), 2 / 60); // original floating-point behavior
+console.log("PASS: bounded web fixed-step scheduling across frame rates, deterministic state, pause, visibility and CPU limits");

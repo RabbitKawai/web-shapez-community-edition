@@ -28,17 +28,18 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
         }
         if (includeProfile) {
             const largest = Math.max(...sizes);
-            // Same runner/browser/fixture, alternating ordering. Stress tests
-            // separately use 4x slowdown (not an N4500 emulator).
+            // Compare scheduler policies without per-system profiling overhead.
+            // Alternate order on the same runner at native and 4x CPU slowdown.
             for (const cpuThrottle of [...new Set([throttle, 4])]) {
                 for (let repeat = 1; repeat <= 2; repeat++) {
-                    for (const variant of repeat === 1 ? ["unbatched", "batched"] : ["batched", "unbatched"]) {
-                        scenarios.push({ buildings: largest, repeat, profile: true, variant, cpuThrottle, comparison: true });
+                    for (const scheduler of repeat === 1 ? ["legacy", "bounded"] : ["bounded", "legacy"]) {
+                        scenarios.push({ buildings: largest, repeat, profile: false, scheduler, cpuThrottle, comparison: true });
                     }
                 }
             }
+            scenarios.push({ buildings: largest, repeat: 1, profile: true, cpuThrottle: 4 });
         }
-        for (const { buildings, repeat, profile, variant = "batched", cpuThrottle = throttle, comparison = false } of scenarios) {
+        for (const { buildings, repeat, profile, variant = "batched", scheduler = "bounded", cpuThrottle = throttle, comparison = false } of scenarios) {
             const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
             try {
                 const page = await context.newPage();
@@ -56,8 +57,9 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                 await page.locator(".playButton").waitFor({ timeout: 120000 });
                 await page.locator(".playButton").click();
                 await page.waitForFunction(() => !!window.__shapezBenchmark, null, { timeout: 120000 });
-                const result = await page.evaluate(({ buildings, sampleMs, profile, variant }) =>
-                    window.__shapezBenchmark.run({ buildings, sampleMs, profile, variant, saveTest: !profile }), { buildings, sampleMs, profile, variant });
+                const result = await page.evaluate(({ buildings, sampleMs, profile, variant, scheduler, comparison }) =>
+                    window.__shapezBenchmark.run({ buildings, sampleMs, profile, variant, scheduler, saveTest: !profile && !comparison }),
+                    { buildings, sampleMs, profile, variant, scheduler, comparison });
                 assert.deepEqual(errors, []);
                 assert.equal(result.buildings, buildings);
                 assert(result.fps > 0 && result.simulationRatio > 0 && result.logicTickMs.count > 0);
@@ -68,12 +70,13 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                 (comparison ? report.comparisons : profile ? report.profiles : report.results).push(result);
                 await fs.writeFile("benchmark-results/report.json", JSON.stringify(report, null, 2));
                 console.log(comparison ? "COMPARISON" : profile ? "PROFILE" : "BENCHMARK", JSON.stringify({
-                    buildings, repeat, variant, cpuThrottle, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
+                    buildings, repeat, variant, scheduler, cpuThrottle, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
                     drawP95Ms: result.drawCpuMs.p95, tickP95Ms: result.logicTickMs.p95, simulationRatio: result.simulationRatio,
                     saveMs: result.saveMs, items: result.after.beltItems, pixelAlignment: result.pixelAlignment,
+                    logicBudget: result.logicBudget,
                     ...(profile ? { stageCpu: result.stageCpu } : {})
                 }));
-                await page.screenshot({ path: "benchmark-results/factory-" + buildings + "-" + repeat + (comparison ? "-ab-" + cpuThrottle + "-" + variant : profile ? "-profile" : "") + ".png" });
+                await page.screenshot({ path: "benchmark-results/factory-" + buildings + "-" + repeat + (comparison ? "-scheduler-ab-" + cpuThrottle + "-" + scheduler : profile ? "-profile" : "") + ".png" });
             } finally {
                 await context.close();
             }
