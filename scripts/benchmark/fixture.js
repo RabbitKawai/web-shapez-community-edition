@@ -107,6 +107,10 @@ function verifyPixelAlignment() {
         const ctx = canvas.getContext("2d");
         ctx.setTransform(...transform);
         const originalGetTransform = ctx.getTransform.bind(ctx);
+        // Canvas implementations may store the supplied transform at different
+        // precision. Compare to the actual initial matrix, not the input literals.
+        const initial = originalGetTransform();
+        const initialValues = [initial.a, initial.b, initial.c, initial.d, initial.e, initial.f];
         ctx.getTransform = () => {
             if (cached) cachedReads++;
             else uncachedReads++;
@@ -129,7 +133,7 @@ function verifyPixelAlignment() {
             component.getTileSize = () => new Vector(1, 1);
             component.drawSpriteOnBoundsClipped(params, sprite, 0, null, true, cache);
             const actual = originalGetTransform();
-            requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === transform[j]),
+            requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === initialValues[j]),
                 "Pixel-aligned draw did not restore canvas transform");
         }
         return ctx.getImageData(0, 0, 256, 256).data;

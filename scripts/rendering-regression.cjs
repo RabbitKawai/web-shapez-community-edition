@@ -16,6 +16,33 @@ class FakeCanvas {
     }
     getContext() { return this.context; }
 }
+class TestPoint {
+    constructor(x, y) { this.x = x; this.y = y; }
+}
+let matrixCreations = 0;
+class TestMatrix {
+    constructor(values = [1, 0, 0, 1, 0, 0]) {
+        [this.a, this.b, this.c, this.d, this.e, this.f] = values;
+        matrixCreations++;
+    }
+    rotate(_x, _y, angle) {
+        const r = angle * Math.PI / 180;
+        return new TestMatrix([Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0]);
+    }
+    multiplySelf(m) {
+        const { a, b, c, d, e, f } = this;
+        [this.a, this.b, this.c, this.d, this.e, this.f] = [
+            a * m.a + c * m.b, b * m.a + d * m.b,
+            a * m.c + c * m.d, b * m.c + d * m.d,
+            a * m.e + c * m.f + e, b * m.e + d * m.f + f
+        ];
+        return this;
+    }
+    transformPoint(p) {
+        return new TestPoint(this.a * p.x + this.c * p.y + this.e,
+            this.b * p.x + this.d * p.y + this.f);
+    }
+}
 const modules = new Map();
 const pendingTimers = new Map();
 let timerId = 0;
@@ -35,6 +62,8 @@ function load(path) {
         exports, module: { exports }, require: id => modules.get(id) || stubs[id] || {},
         document: { createElement: tag => { assert.equal(tag, "canvas"); return new FakeCanvas(); } },
         assert, G_IS_DEV: false, console, performance,
+        Math: Object.assign(Object.create(Math), { radians: degrees => degrees * Math.PI / 180 }),
+        DOMMatrix: TestMatrix, DOMPoint: TestPoint,
         setTimeout: (fn, ms) => { const id = ++timerId; pendingTimers.set(id, { fn, ms }); return id; },
         clearTimeout: id => pendingTimers.delete(id)
     }, { filename: path });
@@ -328,3 +357,61 @@ camera.onTouchEnd(event("touchcancel", [], []));
 camera.touchDeleteMode = false;
 assert.equal(openedMenus.length, 1);
 console.log("PASS: long-press context timer, release consumption and gesture cancellation");
+
+
+// Gate normal production CI on unchanged draw coordinates, order and context
+// restoration. The separate browser benchmark also compares actual pixels.
+config.halfTileSize = config.tileSize / 2;
+class RotationVec extends Vec {
+    rotateFastMultipleOf90(r) {
+        switch ((r % 360 + 360) % 360) {
+            case 0: return new RotationVec(this.x, this.y);
+            case 90: return new RotationVec(-this.y, this.x);
+            case 180: return new RotationVec(-this.x, -this.y);
+            case 270: return new RotationVec(this.y, -this.x);
+        }
+    }
+}
+stubs["../../core/config"] = { globalConfig: config };
+stubs["../../core/vector"] = { Vector: RotationVec };
+stubs["../component"] = { Component: class {} };
+const { StaticMapEntityComponent } = load("src/js/game/components/static_map_entity.js");
+function alignedDraws(cached, transformValues) {
+    const originalTransform = new TestMatrix(transformValues);
+    const cache = cached ? { transform: null, matrices: [] } : null;
+    const result = [];
+    let reads = 0;
+    let currentTransform = originalTransform;
+    const ctx = {
+        getTransform() { reads++; return currentTransform; },
+        resetTransform() { currentTransform = null; },
+        rotate(angle) { assert.equal(currentTransform, null); currentTransform = angle; },
+        setTransform(matrix) { currentTransform = matrix; }
+    };
+    const params = { context: ctx, visibleRect: { containsRect4Params: () => true } };
+    const sprite = {
+        drawCached(_params, x, y, w, h, clipping) {
+            result.push([currentTransform, x, y, w, h, clipping]);
+        }
+    };
+    const before = matrixCreations;
+    for (let i = 0; i < 32; i++) {
+        const comp = Object.create(StaticMapEntityComponent.prototype);
+        comp.origin = new RotationVec(i % 8 - 4, Math.floor(i / 8) - 2);
+        comp.rotation = i % 4 * 90;
+        comp.getTileSize = () => new RotationVec(1, 1);
+        comp.drawSpriteOnBoundsClipped(params, sprite, 0, null, true, cache);
+        assert.equal(currentTransform, originalTransform);
+    }
+    return { result, reads, matrices: matrixCreations - before };
+}
+for (const transform of [[1,0,0,1,0,0], [1.37,0,0,1.37,108.25,113.75], [2.25,0,0,2.25,128.5,134.5]]) {
+    const uncached = alignedDraws(false, transform);
+    const cached = alignedDraws(true, transform);
+    assert.deepEqual(cached.result, uncached.result);
+    assert.equal(uncached.reads, 32);
+    assert.equal(cached.reads, 1);
+    assert.equal(uncached.matrices, 64);
+    assert.equal(cached.matrices, 8);
+}
+console.log("PASS: pixel-aligned belt sprite transform cache preserves draw coordinates, order and transform restoration");
