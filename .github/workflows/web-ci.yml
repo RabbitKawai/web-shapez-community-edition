@@ -22,6 +22,10 @@ jobs:
           cache: npm
       - name: Install native build dependencies
         run: |
+          # The Azure mirror timed out during the WebKit dependency install.
+          if test -f /etc/apt/apt-mirrors.txt; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          fi
           sudo apt-get update
           sudo apt-get install -y ffmpeg default-jre
           ffmpeg -hide_banner -muxers | grep -w mp3
@@ -47,7 +51,7 @@ jobs:
           fi
       - name: Install browser test tooling
         run: |
-          npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright
+          npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright@1.66.0
           "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium webkit
       - name: Browser smoke test
         run: |
