@@ -1,4 +1,4 @@
-// Anaxi API preview. Requires D1 DB, private R2 SAVES, and Google OAuth secrets.
+// Anaxi API preview. Requires D1 DB and Google OAuth secrets.
 // Only the approved game origin may use this API. No Google tokens are retained.
 const API = "https://anaxi-api.anaxi.workers.dev";
 const ORIGINS = new Set(["https://shapez.anaxi.workers.dev", "https://anaxi.anaxi.workers.dev"]);
@@ -119,51 +119,99 @@ async function boundedBody(request) {
     for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
     return out;
 }
+// Storage adapter: immutable D1 chunks and their metadata commit atomically.
+// Keep the HTTP contract independent of the storage provider.
+const CHUNK_BYTES = 512 * 1024;
+const USER_BYTES = 32 * 1024 * 1024;
+const TOTAL_BYTES = 300 * 1024 * 1024;
+async function checksum(bytes) {
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        x => x.toString(16).padStart(2, "0")).join("");
+}
+class D1SaveStorage {
+    constructor(db) { this.db = db; }
+    async list(user, game) {
+        const rows = await this.db.prepare("SELECT id, slot_id AS slotId, size_bytes AS sizeBytes, created_at AS createdAt FROM backups WHERE user_id = ? AND game_id = ? ORDER BY created_at DESC LIMIT 30")
+            .bind(user, game).all();
+        return rows.results;
+    }
+    async put(user, game, slot, bytes) {
+        const id = crypto.randomUUID(), createdAt = Date.now();
+        const key = "d1:" + id + ":" + await checksum(bytes);
+        const statements = [
+            this.db.prepare(`INSERT INTO backups (id,user_id,game_id,slot_id,object_key,size_bytes,created_at)
+                SELECT ?,?,?,?,?,?,?
+                WHERE (SELECT COUNT(*) FROM backups WHERE user_id = ? AND game_id = ?) < ?
+                AND (SELECT COALESCE(SUM(size_bytes),0) FROM backups WHERE user_id = ?) + ? <= ?
+                AND (SELECT COALESCE(SUM(size_bytes),0) FROM backups) + ? <= ?`)
+                .bind(id, user, game, slot, key, bytes.length, createdAt,
+                    user, game, LIMIT, user, bytes.length, USER_BYTES, bytes.length, TOTAL_BYTES)
+        ];
+        for (let offset = 0, i = 0; offset < bytes.length; offset += CHUNK_BYTES, i++) {
+            const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
+            statements.push(this.db.prepare("INSERT INTO backup_chunks (backup_id,chunk_index,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM backups WHERE id = ?)")
+                .bind(id, i, chunk.buffer, id));
+        }
+        const results = await this.db.batch(statements);
+        if (!results.every(r => r.success)) throw new Error("backup_batch_failed");
+        if (results[0].meta.changes !== 1) return null;
+        return { id, slotId: slot, sizeBytes: bytes.length, createdAt };
+    }
+    async get(user, game, id) {
+        // Single snapshot query; ownership is verified before payload leaves the database.
+        const rows = await this.db.prepare(`SELECT b.object_key, b.size_bytes, c.chunk_index, c.payload
+            FROM backups b LEFT JOIN backup_chunks c ON c.backup_id = b.id
+            WHERE b.id = ? AND b.user_id = ? AND b.game_id = ? ORDER BY c.chunk_index`)
+            .bind(id, user, game).all();
+        if (!rows.results.length) return null;
+        const { object_key: key, size_bytes: size } = rows.results[0];
+        if (!Number.isInteger(size) || size < 1 || size > MAX || !key.startsWith("d1:" + id + ":"))
+            throw new Error("invalid_backup_metadata");
+        const bytes = new Uint8Array(size);
+        let offset = 0, index = 0;
+        for (const row of rows.results) {
+            if (row.chunk_index !== index++ || !Array.isArray(row.payload) ||
+                row.payload.length !== Math.min(CHUNK_BYTES, size - offset) || row.payload.length === 0)
+                throw new Error("invalid_backup_chunk");
+            bytes.set(row.payload, offset);
+            offset += row.payload.length;
+        }
+        if (offset !== size || key !== "d1:" + id + ":" + await checksum(bytes))
+            throw new Error("backup_integrity_failed");
+        return bytes;
+    }
+    async remove(user, game, id) {
+        // Foreign key cascade removes the payload in the same transaction.
+        const r = await this.db.prepare("DELETE FROM backups WHERE id = ? AND user_id = ? AND game_id = ?")
+            .bind(id, user, game).run();
+        return r.meta.changes === 1;
+    }
+}
 async function backupRoutes(request, env, user, game, id) {
     if (game !== "shapez-ce") return fail(404, "game_not_found");
-    if (!env.SAVES) return fail(503, "storage_not_configured");
-    if (!id && request.method === "GET") {
-        const rows = await env.DB.prepare("SELECT id, slot_id AS slotId, size_bytes AS sizeBytes, created_at AS createdAt FROM backups WHERE user_id = ? AND game_id = ? ORDER BY created_at DESC LIMIT 30")
-            .bind(user.id, game).all();
-        return json(rows.results);
-    }
+    const storage = new D1SaveStorage(env.DB);
+    if (!id && request.method === "GET") return json(await storage.list(user.id, game));
     if (!id && request.method === "POST") {
         const slot = request.headers.get("X-Anaxi-Slot") || "";
         if (!UUID.test(slot) || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return fail(400, "invalid_save_request");
-        const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM backups WHERE user_id = ? AND game_id = ?").bind(user.id, game).first();
-        if (count.n >= LIMIT) return fail(409, "backup_limit");
         const bytes = await boundedBody(request);
         if (!bytes || !bytes.length) return fail(413, "save_too_large_or_empty");
         try {
             const save = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-            if (!save || !Number.isInteger(save.version) || !save.dump || typeof save.dump !== "object") return fail(400, "invalid_save_format");
+            if (!save || !Number.isInteger(save.version) || !save.dump || typeof save.dump !== "object" || Array.isArray(save.dump))
+                return fail(400, "invalid_save_format");
         } catch (_) { return fail(400, "invalid_save_json"); }
-        const backupId = crypto.randomUUID(), key = user.id + "/" + game + "/" + backupId;
-        const createdAt = Date.now();
-        await env.SAVES.put(key, bytes, { httpMetadata: { contentType: "application/json" } });
-        try {
-            const inserted = await env.DB.prepare("INSERT INTO backups (id,user_id,game_id,slot_id,object_key,size_bytes,created_at) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM backups WHERE user_id = ? AND game_id = ?) < ?")
-                .bind(backupId, user.id, game, slot, key, bytes.length, createdAt, user.id, game, LIMIT).run();
-            if (inserted.meta.changes !== 1) { await env.SAVES.delete(key); return fail(409, "backup_limit"); }
-        } catch (error) {
-            await env.SAVES.delete(key);
-            throw error;
-        }
-        return json({ id: backupId, slotId: slot, sizeBytes: bytes.length, createdAt }, 201);
+        const backup = await storage.put(user.id, game, slot, bytes);
+        return backup ? json(backup, 201) : fail(409, "backup_quota_exceeded");
     }
     if (!id || !UUID.test(id)) return fail(404, "backup_not_found");
-    const backup = await env.DB.prepare("SELECT object_key FROM backups WHERE id = ? AND user_id = ? AND game_id = ?")
-        .bind(id, user.id, game).first();
-    if (!backup) return fail(404, "backup_not_found");
     if (request.method === "GET") {
-        const obj = await env.SAVES.get(backup.object_key);
-        if (!obj) return fail(404, "backup_object_missing");
-        return new Response(obj.body, { headers: { ...noStore, "Content-Type": "application/json" } });
+        const bytes = await storage.get(user.id, game, id);
+        return bytes ? new Response(bytes, { headers: { ...noStore, "Content-Type": "application/json" } }) : fail(404, "backup_not_found");
     }
     if (request.method === "DELETE") {
-        await env.SAVES.delete(backup.object_key);
-        await env.DB.prepare("DELETE FROM backups WHERE id = ? AND user_id = ? AND game_id = ?").bind(id, user.id, game).run();
-        return new Response(null, { status: 204, headers: noStore });
+        return await storage.remove(user.id, game, id)
+            ? new Response(null, { status: 204, headers: noStore }) : fail(404, "backup_not_found");
     }
     return fail(405, "method_not_allowed");
 }
@@ -173,7 +221,7 @@ export default {
         try {
             if (request.method === "GET" && url.pathname === "/health") return json({
                 service: "anaxi-api", authConfigured: Boolean(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-                storageConfigured: Boolean(env.SAVES)
+                storageConfigured: Boolean(env.DB), storageBackend: "d1"
             });
             if (request.method === "GET" && url.pathname === "/auth/start") return await start(request, env, url);
             if (request.method === "GET" && url.pathname === "/auth/callback") return await callback(request, env, url);
