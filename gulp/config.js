@@ -10,7 +10,7 @@ export const generatedCodeFolder = path.join(baseDir, "src/js/built-temp");
 export const rawImageResourcesGlobs = ["../res_raw/atlas.json", "../res_raw/**/*.png"];
 
 // Globs for non-ui resources
-export const nonImageResourcesGlobs = ["../res/**/*.woff2", "../res/*.ico", "../res/**/*.webm"];
+export const nonImageResourcesGlobs = ["../res/**/*.woff2", "../res/fonts/Barlow-OFL.txt", "../res/*.ico", "../res/**/*.webm"];
 
 // Globs for ui resources
 export const imageResourcesGlobs = [

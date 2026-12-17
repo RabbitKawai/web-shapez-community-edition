@@ -392,6 +392,12 @@ class MusicInstance extends MusicInstanceInterface {
 
     play(volume) {
         if (this.howl) {
+            // HTML5 audio can report a zero-length track after reload. Howler
+            // immediately restarts looping tracks at their end, recursively.
+            if (this.howl.state() === "loaded" && this.howl.duration() === 0) {
+                logger.warn("Skipping zero-duration music track", this.url);
+                return;
+            }
             this.playing = true;
             this.howl.volume(volume);
             if (this.instance) {

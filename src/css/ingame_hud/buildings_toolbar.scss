@@ -212,6 +212,11 @@
 
 // Touch controls occupy their own row immediately above both building rows.
 .ingame_buildingsToolbar:has(> #ingame_HUD_TouchControls:not([hidden])) {
+    // Absolute positioning at left:50% otherwise limits shrink-to-fit width
+    // to half the viewport, wrapping touch labels at large GUI scales.
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto auto;
     > .buildings.primary { grid-row: 3; }
     > .buildings.secondary { grid-row: 2; }

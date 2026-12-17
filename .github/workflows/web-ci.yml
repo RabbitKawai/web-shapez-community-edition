@@ -40,10 +40,15 @@ jobs:
           test -s build/bundle.js
           test -s build/main.css
           test -s build/res/sounds/sfx.mp3
+          cmp res/fonts/Barlow-OFL.txt build/res/Barlow-OFL.txt
+          if grep -qE 'shapez-ce-benchmark-v1|__shapezBenchmark' build/bundle.js; then
+            echo "Unexpected benchmark code in production build"
+            exit 1
+          fi
       - name: Install browser test tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright
-          "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium webkit
       - name: Browser smoke test
         run: |
           mkdir -p "$RUNNER_TEMP/site/shapez"
@@ -57,6 +62,7 @@ jobs:
           done
           mkdir -p web-test-results
           node scripts/web-smoke.cjs
+          node scripts/mobile-layout.cjs
       - name: Upload browser test screenshots
         if: always()
         uses: actions/upload-artifact@v4

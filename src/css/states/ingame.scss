@@ -162,8 +162,35 @@ body.touch-hud {
         max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - min(15rem, 28dvh)));
     }
     #ingame_HUD_PinnedShapes {
+        // The info and unpin buttons sit 0.7rem left of their shape.
+        // Keep them inside the scrollable region without moving the shape.
+        padding-left: 0.8rem;
+        margin-left: -0.8rem;
         top: min(15rem, 30dvh);
         max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - min(15rem, 30dvh)));
     }
     .touch-direction { padding: 0 0.4rem; }
+}
+
+// Keep the pinned goal out of the tutorial on small touch displays. With
+// little vertical space, put it beside the tutorial instead of above it.
+@media (max-width: 950px) {
+    body.touch-hud:has(#ingame_HUD_InteractiveTutorial) {
+        #ingame_HUD_PinnedShapes {
+            top: 1rem;
+            max-height: 2.9rem;
+        }
+        #ingame_HUD_InteractiveTutorial {
+            max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 4.3rem));
+        }
+        @media (min-aspect-ratio: 3/2) and (max-height: 540px) {
+            #ingame_HUD_PinnedShapes {
+                left: calc(min(15rem, 42vw) + 2rem);
+                max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 1rem));
+            }
+            #ingame_HUD_InteractiveTutorial {
+                max-height: max(2rem, calc(100dvh - var(--touch-bottom-clearance) - 1rem));
+            }
+        }
+    }
 }
