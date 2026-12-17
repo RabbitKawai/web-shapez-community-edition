@@ -8,6 +8,7 @@ on:
       - 'src/js/game/components/static_map_entity.js'
       - 'src/js/game/systems/belt.js'
       - 'src/js/game/game_time.js'
+      - 'src/js/game/belt_path.js'
       - '.github/workflows/web-benchmark.yml'
   workflow_dispatch:
     inputs:

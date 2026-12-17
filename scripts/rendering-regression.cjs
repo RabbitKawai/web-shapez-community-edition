@@ -546,3 +546,73 @@ const native = new NativeGameTime(makeTime().root);
 native.performTicks(62.5, () => true);
 assert.equal(native.now(), 2 / 60); // original floating-point behavior
 console.log("PASS: bounded web fixed-step scheduling across frame rates, deterministic state, pause, visibility and CPU limits");
+
+
+// Compare real belt geometry and grouping, including negative positions, curved
+// belts, all four rotations, mixed items, and inclusive viewport boundaries.
+const { Rectangle: RealRectangle } = load("src/js/core/rectangle.js");
+RotationVec.prototype.toWorldSpaceCenterOfTile = function () {
+    return new RotationVec(this.x * config.tileSize + config.halfTileSize,
+        this.y * config.tileSize + config.halfTileSize);
+};
+stubs["../../core/vector"] = { Vector: RotationVec, enumDirection: {
+    top: "top", right: "right", bottom: "bottom", left: "left"
+} };
+const { BeltComponent } = load("src/js/game/components/belt.js");
+const testPath = Object.create(BeltPath.prototype);
+testPath.worldBounds = new RealRectangle(-48 * 32, -4 * 32, 96 * 32, 8 * 32);
+testPath.checkIsPotatoMode = () => false;
+let transforms = 0;
+testPath.entityPath = Array.from({ length: 96 }, (_, i) => {
+    const component = Object.create(StaticMapEntityComponent.prototype);
+    component.origin = new RotationVec(i - 48, (i % 7) - 3);
+    component.rotation = i % 4 * 90;
+    const b = Object.create(BeltComponent.prototype);
+    b.direction = ["top", "right", "left"][i % 3];
+    b.transformBeltToLocalSpace = function (progress) {
+        transforms++;
+        return BeltComponent.prototype.transformBeltToLocalSpace.call(this, progress);
+    };
+    return { components: { StaticMapEntity: component, Belt: b } };
+});
+const aItem = { id: "a", equals(other) { return other === this; } };
+const bItem = { id: "b", equals(other) { return other === this; } };
+testPath.spacingToFirstItem = 0.137;
+testPath.items = [];
+const total = testPath.entityPath.reduce((sum, e) => sum + e.components.Belt.getEffectiveLengthTiles(), 0);
+for (let distance = testPath.spacingToFirstItem, i = 0; distance < total - 0.02; i++) {
+    const spacing = Math.min(i % 7 === 0 ? 0.5 : 0.25, total - distance);
+    testPath.items.push([spacing, i % 11 < 8 ? aItem : bItem]);
+    distance += spacing;
+}
+const initialItems = testPath.items.map(([d, i]) => [d, i.id]);
+function recordBeltDraw(visibleRect, cull) {
+    transforms = 0;
+    const stacks = [];
+    testPath.drawDrawStack = (stack, _params, prop) => {
+        if (stack.length) stacks.push([prop, Array.from(stack, ([pos, item]) => [pos.x, pos.y, item.id])]);
+    };
+    testPath.draw({ visibleRect }, cull);
+    return { stacks, transforms };
+}
+for (const rect of [
+    new RealRectangle(-2000, -2000, 4000, 4000),
+    new RealRectangle(-180, -90, 360, 180),
+    new RealRectangle(-960, -128, 32, 32),
+    new RealRectangle(0, 0, 1, 1),
+    new RealRectangle(32 + config.defaultItemDiameter, -128, 64, 256),
+    new RealRectangle(2000, 2000, 1, 1)
+]) {
+    const reference = recordBeltDraw(rect, false);
+    const optimized = recordBeltDraw(rect, true);
+    assert.deepEqual(optimized.stacks, reference.stacks);
+    assert(optimized.transforms <= reference.transforms);
+}
+const near = new RealRectangle(-180, -90, 360, 180);
+const beforeCull = recordBeltDraw(near, false);
+const afterCull = recordBeltDraw(near, true);
+assert(beforeCull.stacks.length > 0);
+assert(afterCull.transforms < beforeCull.transforms / 2);
+assert.deepEqual(testPath.items.map(([d, i]) => [d, i.id]), initialItems);
+assert.equal(testPath.spacingToFirstItem, 0.137);
+console.log("PASS: conservative belt tile culling preserves exact visible item positions, grouping and state");

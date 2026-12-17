@@ -8,6 +8,7 @@ import { StaticMapEntityComponent } from "./components/static_map_entity";
 import { Loader } from "../core/loader";
 import { ORIGINAL_SPRITE_SCALE } from "../core/sprites";
 import { MetaBeltBuilding } from "./buildings/belt";
+import { BeltPath } from "./belt_path";
 import { MetaTrashBuilding } from "./buildings/trash";
 import { defaultBuildingVariant } from "./meta_building";
 
@@ -37,7 +38,7 @@ function snapshot(root) {
     };
 }
 
-function createFixture(root, buildings) {
+function createFixture(root, buildings, laneLength = LANE_LENGTH) {
     requireTest(root.entityMgr.entities.size === 1 && root.gameMode.hasHub(),
         "Start a fresh regular game in this benchmark-only build.");
     const started = performance.now();
@@ -51,15 +52,16 @@ function createFixture(root, buildings) {
         });
         requireTest(entity, "Fixture placement failed at " + x + "," + y);
     };
-    const lanes = buildings / (LANE_LENGTH + 1);
+    const lanes = buildings / (laneLength + 1);
+    requireTest(Number.isInteger(lanes), "Factory size must divide into complete lanes");
     root.logic.performBulkOperation(() => {
         for (let lane = 0; lane < lanes; lane++) {
             const group = Math.floor(lane / 8);
-            const x = 128 + (group % 8) * 28;
+            const x = 128 + (group % 8) * (laneLength + 4);
             const y = 128 + Math.floor(group / 8) * 20 + (lane % 8) * 2;
             // Build from sink towards source so the normal belt resolver connects the path.
-            place(trash, x + LANE_LENGTH, y, 0);
-            for (let i = LANE_LENGTH - 1; i >= 0; i--) place(belt, x + i, y, 90);
+            place(trash, x + laneLength, y, 0);
+            for (let i = laneLength - 1; i >= 0; i--) place(belt, x + i, y, 90);
         }
     });
     const paths = root.systemMgr.systems.belt.beltPaths;
@@ -70,7 +72,7 @@ function createFixture(root, buildings) {
     // Subsequent motion, ejection and processing use the unmodified engine.
     const step = globalConfig.itemSpacingOnBelts * 2;
     for (const path of paths) {
-        requireTest(path.entityPath.length === LANE_LENGTH && path.boundAcceptor,
+        requireTest(path.entityPath.length === laneLength && path.boundAcceptor,
             "Fixture belt must lead to a real trash acceptor");
         path.clearAllItems();
         path.spacingToFirstItem = step / 2;
@@ -91,6 +93,37 @@ function createFixture(root, buildings) {
     root.camera.clampToBounds();
     root.queue.requireRedraw = true;
     return { paths, item, setupMs: performance.now() - started };
+}
+
+// Compare actual engine-produced stacks at several viewport positions without
+// modifying items or invoking the draw buffer. Exact positions and order matter.
+function verifyItemCulling(root, paths) {
+    const views = [root.camera.getVisibleRect(), new Rectangle(128 * globalConfig.tileSize,
+        128 * globalConfig.tileSize, globalConfig.tileSize, globalConfig.tileSize),
+        new Rectangle(140 * globalConfig.tileSize + globalConfig.defaultItemDiameter,
+            130 * globalConfig.tileSize, 1, globalConfig.tileSize * 4)];
+    let checks = 0;
+    for (const path of paths.slice(0, 16)) {
+        const original = path.drawDrawStack;
+        try {
+            for (const visibleRect of views) {
+                const record = cull => {
+                    const stacks = [];
+                    path.drawDrawStack = (stack, _params, prop) => {
+                        if (stack.length) stacks.push([prop, stack.map(([p, item]) =>
+                            [p.x, p.y, item.getItemType(), item.serialize()])]);
+                    };
+                    path.draw({ visibleRect }, cull);
+                    return JSON.stringify(stacks);
+                };
+                requireTest(record(false) === record(true), "Belt item culling changed visible item stacks");
+                checks++;
+            }
+        } finally {
+            path.drawDrawStack = original;
+        }
+    }
+    return { checks, identicalStacks: true };
 }
 
 // Validate exact pixel output and restored canvas transforms using the real
@@ -189,11 +222,13 @@ export function installWebBenchmark(core) {
     panel.append(label, select, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded" } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
         requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
         requireTest(scheduler === "bounded" || scheduler === "legacy", "Unsupported scheduler");
+        requireTest(itemCulling === "tile" || itemCulling === "legacy", "Unsupported item culling");
+        requireTest([LANE_LENGTH, 124].includes(laneLength), "Unsupported lane length");
         requireTest(Number.isFinite(warmupMs) && warmupMs >= 1000 && warmupMs <= 60000, "Invalid warmup");
         requireTest(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 3600000, "Invalid sample duration");
         requireTest(!document.hidden && !root.hud.shouldPauseGame(), "Keep game visible and unpaused.");
@@ -209,6 +244,7 @@ export function installWebBenchmark(core) {
         const originalAddBudget = root.time.internalAddDeltaToBudget;
         const originalPerformTicks = root.time.performTicks;
         const originalAlignedDraw = StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped;
+        const originalPathDraw = BeltPath.prototype.draw;
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
         let accepted = 0;
         const ticks = [], draws = [], intervals = [];
@@ -268,7 +304,14 @@ export function installWebBenchmark(core) {
                     return originalAlignedDraw.apply(this, args);
                 };
             }
-            const { paths, item, setupMs } = createFixture(root, buildings);
+            const { paths, item, setupMs } = createFixture(root, buildings, laneLength);
+            const cullingCheck = verifyItemCulling(root, paths);
+            if (profile) {
+                // Both A/B arms pay the same wrapper overhead.
+                BeltPath.prototype.draw = function (params) {
+                    return originalPathDraw.call(this, params, itemCulling === "tile");
+                };
+            }
             if (profile) {
                 const systems = root.systemMgr.systems;
                 instrument(root.map, "drawBackground", "background");
@@ -328,14 +371,15 @@ export function installWebBenchmark(core) {
             }
             const settings = root.app.settings.getAllSettings();
             return {
-                schema: 1, scenario: "belt-trash-lanes-v1", buildings, lanes: paths.length, seed: SEED,
+                schema: 1, scenario: laneLength === LANE_LENGTH ? "belt-trash-lanes-v1" : "long-belt-trash-lanes-v1",
+                buildings, lanes: paths.length, laneLength, seed: SEED,
                 setupMs, warmupMs, elapsedMs, fps: draws.length * 1000 / elapsedMs,
                 ticksPerSecond: ticks.length * 1000 / elapsedMs,
                 simulationSeconds, simulationRatio: simulationSeconds * 1000 / elapsedMs,
                 tickRate: root.dynamicTickrate.currentTickRate,
                 frameIntervalMs: summarize(intervals), drawCpuMs: summarize(draws), logicTickMs: summarize(ticks),
                 syntheticItemsAccepted: accepted, saveMs, before, after,
-                pixelAlignment, profile, variant, scheduler,
+                pixelAlignment, profile, variant, scheduler, itemCulling, cullingCheck,
                 logicBudget: { incomingMs, discardedMs,
                     discardRatio: incomingMs ? discardedMs / incomingMs : 0,
                     callbackIntervalMs: summarize(callbackDeltas),
@@ -357,6 +401,7 @@ export function installWebBenchmark(core) {
         } finally {
             measuring = false;
             StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped = originalAlignedDraw;
+            BeltPath.prototype.draw = originalPathDraw;
             document.removeEventListener("visibilitychange", onHidden);
             if (alive()) {
                 root.signals.gameFrameStarted.remove(onDraw);
