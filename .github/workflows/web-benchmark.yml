@@ -1,0 +1,84 @@
+name: Web performance benchmark
+
+on:
+  push:
+    branches: [web-port]
+    paths:
+      - 'scripts/benchmark/**'
+      - '.github/workflows/web-benchmark.yml'
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Comma-separated factory sizes (100,1000,5000,10000,25000)
+        default: '100,1000,5000,10000,25000'
+        type: string
+      cpu_throttle:
+        description: Chromium CPU slowdown factor (1 is native runner speed)
+        default: '1'
+        type: string
+      sample_ms:
+        description: Timed interval per factory in milliseconds
+        default: '10000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg default-jre
+          npm ci
+      - name: Prepare isolated benchmark build
+        env:
+          SHAPEZ_BENCHMARK_BUILD: '1'
+        run: node scripts/benchmark/prepare.cjs
+      - name: Build test edition
+        run: |
+          npm run gulp -- build.web.full
+          rm -f build/res/sounds/music/puzzle-full.mp3
+          git rev-parse HEAD > build/BUILD_COMMIT.txt
+          printf '%s\n' 'BENCHMARK BUILD ONLY. Separate local save database. Never publish to the production Worker.' > build/BENCHMARK_ONLY.txt
+      - name: Install browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright
+          "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Measure factories
+        env:
+          BENCHMARK_SIZES: ${{ inputs.sizes || '100,1000,5000' }}
+          BENCHMARK_CPU_THROTTLE: ${{ inputs.cpu_throttle || '1' }}
+          BENCHMARK_SAMPLE_MS: ${{ inputs.sample_ms || '10000' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/site/shapez"
+          cp -a build/. "$RUNNER_TEMP/site/shapez/"
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/shapez/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/benchmark/run.cjs
+      - name: Upload measurements and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark-results/
+          if-no-files-found: ignore
+      - name: Upload isolated browser benchmark
+        uses: actions/upload-artifact@v4
+        with:
+          name: shapez-benchmark-site
+          path: build/
+          if-no-files-found: error
