@@ -57,3 +57,5 @@ A disposable CONNECTED_CYCLES=32 variant requested CDP frozen/active transitions
 ### 2026-12-18 work branch checks
 
 Commits e8ff8c48 (save integrity), 1fa8c06e (regression and benchmark coverage) and 68c2f1bb (mobile, audio and notices) reached [CI 50102250323](https://github.com/RabbitKawai/web-shapez-community-edition/actions/runs/50102250323). Regression tests, build and file checks passed. The 25-minute job timed out downloading WebKit dependencies from azure.archive.ubuntu.com before browser tests. The follow-up uses the Ubuntu archive in the runner mirror list and pins Playwright to the locally tested 1.66.0.
+
+[CI 50108419896](https://github.com/RabbitKawai/web-shapez-community-edition/actions/runs/50108419896) passed for b2acedfd5d5963f07bfba56074714a4b324de8bb including both browsers and artifact uploads. Publishing was skipped. The runner reported a Node 20 deprecation warning for upload-artifact@v4.
