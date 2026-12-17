@@ -4,6 +4,7 @@ import { getBufferStats } from "../core/buffer_utils";
 import { gMetaBuildingRegistry } from "../core/global_registries";
 import { Vector } from "../core/vector";
 import { Rectangle } from "../core/rectangle";
+import { DrawParameters } from "../core/draw_parameters";
 import { StaticMapEntityComponent } from "./components/static_map_entity";
 import { Loader } from "../core/loader";
 import { ORIGINAL_SPRITE_SCALE } from "../core/sprites";
@@ -308,6 +309,41 @@ function verifyPixelAlignment() {
         transformCounts: counts, identicalPixels: true };
 }
 
+// Real shape and color resources with occupied cells on a negative chunk.
+function verifyResourcePixels(root) {
+    const system = root.systemMgr.systems.mapResources;
+    const size = globalConfig.mapChunkSize;
+    const tile = globalConfig.tileSize;
+    const shape = root.shapeDefinitionMgr.getShapeItemFromShortKey("CuRuCuRu");
+    const chunk = {
+        x: -2, y: -1, tileX: -2 * size, tileY: -size, renderKey: "benchmark-resource-pixel-test",
+        lowerLayer: Array.from({length:size}, (_, x) => Array.from({length:size}, (_, y) =>
+            (x+y)%5 === 0 ? null : (x+y)%2 ? shape : COLOR_ITEM_SINGLETONS.red)),
+        contents: Array.from({length:size}, (_, x) => Array.from({length:size}, (_, y) =>
+            (x+y)%7 === 0 ? {} : null)),
+        patches: []
+    };
+    const baseX = chunk.tileX * tile, baseY = chunk.tileY * tile;
+    const views = [[baseX+7.3,baseY+11.7,1], [baseX+tile*3.2,baseY+tile*5.7,1.37],
+        [baseX+size*tile-73.5,baseY+size*tile-82.5,2]];
+    for (const [x,y,zoom] of views) {
+        const render = crop => {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 160;
+            const context = canvas.getContext("2d");
+            context.setTransform(zoom,0,0,zoom,-x*zoom,-y*zoom);
+            const params = new DrawParameters({ context, root, desiredAtlasScale: ORIGINAL_SPRITE_SCALE,
+                visibleRect: new Rectangle(x,y,160/zoom,160/zoom), zoomLevel:zoom });
+            system.drawChunk(params,chunk,crop);
+            return context.getImageData(0,0,160,160).data;
+        };
+        const before = render(false), after = render(true);
+        requireTest(before.some(v => v !== 0), "Resource pixel test drew nothing");
+        requireTest(before.every((v,i) => v === after[i]), "Resource tile culling changed pixels");
+    }
+    return { cases: views.length, identicalPixels: true };
+}
+
 export function installWebBenchmark(core) {
     const root = core.root;
     let used = false;
@@ -338,10 +374,11 @@ export function installWebBenchmark(core) {
     panel.append(label, select, scenarioSelect, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH, scenario = "belts" } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH, scenario = "belts", resourceRange = "bounded" } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
         requireTest(["belts", "mixed"].includes(scenario), "Unsupported scenario");
+        requireTest(["bounded", "legacy"].includes(resourceRange), "Unsupported resource range");
         requireTest(scenario !== "mixed" || (buildings >= 1000 && buildings <= 10000), "Mixed size must be 1000-10000");
         requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
         requireTest(scheduler === "bounded" || scheduler === "legacy", "Unsupported scheduler");
@@ -365,6 +402,8 @@ export function installWebBenchmark(core) {
         const originalPathDraw = BeltPath.prototype.draw;
         const processorSystem = root.systemMgr.systems.itemProcessor;
         const originalCharge = processorSystem.startNewCharge;
+        const resourceSystem = root.systemMgr.systems.mapResources;
+        const originalResourceDraw = resourceSystem.drawChunk;
         const chargeCounts = new Map();
         let signalTicks = 0;
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
@@ -396,6 +435,12 @@ export function installWebBenchmark(core) {
         document.addEventListener("visibilitychange", onHidden);
         try {
             const pixelAlignment = verifyPixelAlignment();
+            const resourcePixels = verifyResourcePixels(root);
+            if (profile) {
+                resourceSystem.drawChunk = function (params, chunk) {
+                    return originalResourceDraw.call(this, params, chunk, resourceRange === "bounded");
+                };
+            }
             // Scheduler A/B changes only the queue policy. Both arms use the
             // same production render code and the same measurement wrappers.
             root.time.usesWebCatchup = () => scheduler === "bounded" && originalCatchup.call(root.time);
@@ -547,7 +592,7 @@ export function installWebBenchmark(core) {
                 tickRate: root.dynamicTickrate.currentTickRate,
                 frameIntervalMs: summarize(intervals), drawCpuMs: summarize(draws), logicTickMs: summarize(ticks),
                 syntheticItemsAccepted: accepted, saveMs, before, after,
-                pixelAlignment, profile, variant, scheduler, itemCulling, cullingCheck,
+                pixelAlignment, resourcePixels, resourceRange, profile, variant, scheduler, itemCulling, cullingCheck,
                 logicBudget: { incomingMs, discardedMs,
                     discardRatio: incomingMs ? discardedMs / incomingMs : 0,
                     callbackIntervalMs: summarize(callbackDeltas),
@@ -578,6 +623,7 @@ export function installWebBenchmark(core) {
                 core.draw = originalDraw;
                 root.automaticSave.update = originalAutosave;
                 processorSystem.startNewCharge = originalCharge;
+                resourceSystem.drawChunk = originalResourceDraw;
                 root.time.usesWebCatchup = originalCatchup;
                 root.time.internalAddDeltaToBudget = originalAddBudget;
                 root.time.performTicks = originalPerformTicks;

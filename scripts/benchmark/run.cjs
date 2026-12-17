@@ -36,11 +36,16 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
         }
         if (includeProfile && mixedSizes.length) {
             for (const cpuThrottle of [...new Set([throttle, 4])]) {
-                scenarios.push({ buildings: Math.max(...mixedSizes), repeat: 1, profile: true, scenario: "mixed", cpuThrottle });
+                for (let repeat = 1; repeat <= 2; repeat++) {
+                    for (const resourceRange of repeat === 1 ? ["legacy","bounded"] : ["bounded","legacy"]) {
+                        scenarios.push({ buildings: Math.max(...mixedSizes), repeat, profile: true,
+                            scenario: "mixed", cpuThrottle, resourceRange, comparison: true });
+                    }
+                }
             }
         }
         for (const { buildings, repeat, profile, variant = "batched", scheduler = "bounded",
-            itemCulling = "tile", laneLength = 24, cpuThrottle = throttle, scenario = "belts", comparison = false } of scenarios) {
+            itemCulling = "tile", laneLength = 24, cpuThrottle = throttle, scenario = "belts", resourceRange = "bounded", comparison = false } of scenarios) {
             const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
             try {
                 const page = await context.newPage();
@@ -58,16 +63,17 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                 await page.locator(".playButton").waitFor({ timeout: 120000 });
                 await page.locator(".playButton").click();
                 await page.waitForFunction(() => !!window.__shapezBenchmark, null, { timeout: 120000 });
-                const result = await page.evaluate(({ buildings, sampleMs, profile, variant, scheduler, comparison, itemCulling, laneLength, scenario }) =>
+                const result = await page.evaluate(({ buildings, sampleMs, profile, variant, scheduler, comparison, itemCulling, laneLength, scenario, resourceRange }) =>
                     window.__shapezBenchmark.run({ buildings, sampleMs: scenario === "mixed" ? Math.max(sampleMs, 15000) : sampleMs,
                         warmupMs: scenario === "mixed" ? 12000 : 3000,
-                        profile, variant, scheduler, itemCulling, laneLength, scenario, saveTest: !profile && !comparison }),
-                    { buildings, sampleMs, profile, variant, scheduler, comparison, itemCulling, laneLength, scenario });
+                        profile, variant, scheduler, itemCulling, laneLength, scenario, resourceRange, saveTest: !profile && !comparison }),
+                    { buildings, sampleMs, profile, variant, scheduler, comparison, itemCulling, laneLength, scenario, resourceRange });
                 assert.deepEqual(errors, []);
                 assert.equal(result.buildings, buildings);
                 assert(result.fps > 0 && result.simulationRatio > 0 && result.logicTickMs.count > 0);
                 assert.equal(result.settings.limitRenderResolution, false);
                 assert(result.pixelAlignment.identicalPixels);
+                assert(result.resourcePixels.identicalPixels && result.resourcePixels.cases === 3);
                 assert(result.cullingCheck.identicalStacks && result.cullingCheck.checks > 0);
                 if (scenario === "mixed") {
                     assert(result.mixedActivity.activeMachines > 0 && result.mixedActivity.activeSinks > 0 &&
@@ -79,13 +85,13 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                 await fs.writeFile("benchmark-results/report.json", JSON.stringify(report, null, 2));
                 console.log(comparison ? "COMPARISON" : profile ? "PROFILE" : "BENCHMARK", JSON.stringify({
                     buildings, repeat, scenario: result.scenario, variant, scheduler, itemCulling, laneLength, cpuThrottle, fps: result.fps,
-                    mixedActivity: result.mixedActivity, frameP95Ms: result.frameIntervalMs.p95,
+                    mixedActivity: result.mixedActivity, resourceRange, resourcePixels: result.resourcePixels, frameP95Ms: result.frameIntervalMs.p95,
                     drawP95Ms: result.drawCpuMs.p95, tickP95Ms: result.logicTickMs.p95, simulationRatio: result.simulationRatio,
                     saveMs: result.saveMs, items: result.after.beltItems, pixelAlignment: result.pixelAlignment,
                     logicBudget: result.logicBudget, cullingCheck: result.cullingCheck,
                     ...(profile ? { stageCpu: result.stageCpu } : {})
                 }));
-                await page.screenshot({ path: "benchmark-results/" + scenario + "-" + buildings + "-" + cpuThrottle + "-" + repeat + (profile ? "-profile" : "") + ".png" });
+                await page.screenshot({ path: "benchmark-results/" + scenario + "-" + buildings + "-" + cpuThrottle + "-" + repeat + (comparison ? "-resource-ab-" + resourceRange : profile ? "-profile" : "") + ".png" });
             } finally {
                 await context.close();
             }

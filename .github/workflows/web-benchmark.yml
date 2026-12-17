@@ -9,6 +9,7 @@ on:
       - 'src/js/game/systems/belt.js'
       - 'src/js/game/game_time.js'
       - 'src/js/game/belt_path.js'
+      - 'src/js/game/systems/map_resources.js'
       - '.github/workflows/web-benchmark.yml'
   workflow_dispatch:
     inputs:

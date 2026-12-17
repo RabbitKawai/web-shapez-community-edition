@@ -616,3 +616,63 @@ assert(afterCull.transforms < beforeCull.transforms / 2);
 assert.deepEqual(testPath.items.map(([d, i]) => [d, i.id]), initialItems);
 assert.equal(testPath.spacingToFirstItem, 0.137);
 console.log("PASS: conservative belt tile culling preserves exact visible item positions, grouping and state");
+
+
+// Actual resource draw loop: compare visible native item calls, order, covered
+// tiles and context state, including negative chunks and fractional edges.
+stubs["../../core/web_performance"] = { isWebEdition: true };
+stubs["../../core/draw_utils"] = { drawSpriteClipped() {} };
+const { MapResourcesSystem } = load("src/js/game/systems/map_resources.js");
+const resourceSystem = Object.create(MapResourcesSystem.prototype);
+let lowQualityMapResources = false;
+resourceSystem.root = { buffers: { getForKey: () => ({}) },
+    app: { settings: { getAllSettings: () => ({ lowQualityMapResources }) } } };
+let resourceCalls = 0;
+let visibleResources = [];
+const resources = ["shape", "color"].map(id => ({
+    drawItemCenteredClipped(x, y, params, diameter) {
+        resourceCalls++;
+        if (params.visibleRect.containsCircle(x, y, diameter / 2)) {
+            visibleResources.push([id, x, y, diameter, params.context.globalAlpha]);
+        }
+    }
+}));
+const resourceChunk = {
+    x: -2, y: -1, tileX: -32, tileY: -16, renderKey: "test-resource",
+    lowerLayer: Array.from({ length: 16 }, (_, x) => Array.from({ length: 16 }, (_, y) =>
+        (x + y) % 5 ? resources[(x+y)%2] : null)),
+    contents: Array.from({ length: 16 }, (_, x) => Array.from({ length: 16 }, (_, y) =>
+        (x+y)%7 === 0 ? {} : null)),
+    patches: [{ pos: { x: 8, y: 8 }, item: resources[0] }]
+};
+config.mapChunkWorldSize = config.mapChunkSize * config.tileSize;
+function resourceDraw(rect, crop) {
+    resourceCalls = 0;
+    visibleResources = [];
+    const context = { globalAlpha: 1, imageSmoothingEnabled: true };
+    resourceSystem.drawChunk({ visibleRect: rect, context, zoomLevel: 1 }, resourceChunk, crop);
+    assert.equal(context.globalAlpha, 1);
+    assert.equal(context.imageSmoothingEnabled, true);
+    return { calls: resourceCalls, draws: visibleResources };
+}
+for (const low of [false, true]) {
+    lowQualityMapResources = low;
+    for (const rect of [
+        new RealRectangle(-1200,-700,900,900),
+        new RealRectangle(-1000.3,-490.7,76.2,52.4),
+        new RealRectangle(-1024,-512,10,10),
+        new RealRectangle(-520,-10,50,50),
+        new RealRectangle(-2000,-2000,1,1)
+    ]) {
+        const reference = resourceDraw(rect, false);
+        const optimized = resourceDraw(rect, true);
+        assert.deepEqual(optimized.draws, reference.draws);
+        assert(optimized.calls <= reference.calls);
+        if (low) assert.equal(optimized.calls, reference.calls);
+    }
+}
+lowQualityMapResources = false;
+const partialResourceRect = new RealRectangle(-1000.3,-490.7,76.2,52.4);
+assert(resourceDraw(partialResourceRect, true).draws.length > 0);
+assert(resourceDraw(partialResourceRect, true).calls < resourceDraw(partialResourceRect, false).calls / 2);
+console.log("PASS: resource tile range preserves visible draw order, occupancy, edge clipping and low-quality mode");
