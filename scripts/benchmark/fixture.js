@@ -10,6 +10,15 @@ import { ORIGINAL_SPRITE_SCALE } from "../core/sprites";
 import { MetaBeltBuilding } from "./buildings/belt";
 import { BeltPath } from "./belt_path";
 import { MetaTrashBuilding } from "./buildings/trash";
+import { MetaCutterBuilding } from "./buildings/cutter";
+import { MetaRotatorBuilding } from "./buildings/rotator";
+import { MetaMixerBuilding } from "./buildings/mixer";
+import { MetaStackerBuilding } from "./buildings/stacker";
+import { MetaPainterBuilding } from "./buildings/painter";
+import { MetaWireBuilding } from "./buildings/wire";
+import { MetaConstantSignalBuilding } from "./buildings/constant_signal";
+import { MetaDisplayBuilding } from "./buildings/display";
+import { COLOR_ITEM_SINGLETONS } from "./items/color_item";
 import { defaultBuildingVariant } from "./meta_building";
 
 const SIZES = [100, 1000, 5000, 10000, 25000];
@@ -93,6 +102,107 @@ function createFixture(root, buildings, laneLength = LANE_LENGTH) {
     root.camera.clampToBounds();
     root.queue.requireRedraw = true;
     return { paths, item, setupMs: performance.now() - started };
+}
+
+// Mixed workload: use real building slot geometry, placement and processing.
+// Synthetic belt sources are the only substitute for an actual raw-material mine.
+function createMixedFixture(root, buildings) {
+    requireTest(root.entityMgr.entities.size === 1 && root.gameMode.hasHub(), "Start a fresh regular game");
+    requireTest(buildings >= 1000 && buildings <= 10000 && buildings % 25 === 0, "Mixed size must be 1000-10000");
+    const started = performance.now();
+    root.map.seed = SEED;
+    const meta = cls => gMetaBuildingRegistry.findByClass(cls);
+    const belt = meta(MetaBeltBuilding), trash = meta(MetaTrashBuilding);
+    const processors = [MetaCutterBuilding, MetaRotatorBuilding, MetaMixerBuilding, MetaStackerBuilding, MetaPainterBuilding].map(meta);
+    const wire = meta(MetaWireBuilding), source = meta(MetaConstantSignalBuilding), display = meta(MetaDisplayBuilding);
+    const shape = root.shapeDefinitionMgr.getShapeItemFromShortKey("CuRuCuRu");
+    const colors = [COLOR_ITEM_SINGLETONS.red, COLOR_ITEM_SINGLETONS.blue];
+    const dirs = { top: [0,-1,0], right: [1,0,90], bottom: [0,1,180], left: [-1,0,270] };
+    const inputs = [], routes = [], machines = [], sinks = [], signals = [];
+    const moduleCounts = {};
+    const place = (building, x, y, rotation = 0) => {
+        const entity = root.logic.tryPlaceBuilding({ origin: new Vector(x,y), rotation,
+            originalRotation: rotation, rotationVariant: 0, variant: defaultBuildingVariant, building });
+        requireTest(entity, "Mixed placement failed: " + building.getId() + " at " + x + "," + y);
+        return entity;
+    };
+    root.logic.performBulkOperation(() => {
+        for (let i = 0; i < buildings / 25; i++) {
+            const x = 144 + (i % 16) * 48;
+            const y = 144 + Math.floor(i / 16) * 48;
+            const kind = i % 6;
+            if (kind === 5) {
+                const receiver = place(display, x, y - 12);
+                const provider = place(source, x, y + 12);
+                provider.components.ConstantSignal.signal = colors[i % 2];
+                for (let offset = -11; offset <= 11; offset++) place(wire, x, y + offset);
+                signals.push({ provider, receiver });
+                moduleCounts.wire = (moduleCounts.wire || 0) + 1;
+                continue;
+            }
+            const building = processors[kind];
+            const machine = place(building, x, y);
+            machines.push(machine);
+            const type = machine.components.ItemProcessor.type;
+            moduleCounts[type] = (moduleCounts[type] || 0) + 1;
+            const accept = machine.components.ItemAcceptor.slots;
+            const eject = machine.components.ItemEjector.slots;
+            const outputLength = 3;
+            // One machine, one sink per output, all remaining entities are belts.
+            const inputBudget = 25 - 1 - eject.length * (1 + outputLength);
+            const each = Math.floor(inputBudget / accept.length);
+            for (const slot of eject) {
+                const [dx,dy,rotation] = dirs[slot.direction];
+                const sx = x + slot.pos.x, sy = y + slot.pos.y;
+                const sink = place(trash, sx + dx * (outputLength + 1), sy + dy * (outputLength + 1));
+                sinks.push(sink);
+                let first;
+                for (let k = outputLength; k >= 1; k--) first = place(belt, sx + dx*k, sy + dy*k, rotation);
+                routes.push({ first, target: sink, length: outputLength });
+            }
+            for (let n = 0; n < accept.length; n++) {
+                const slot = accept[n];
+                const [dx,dy,rotation] = dirs[slot.direction];
+                const sx = x + slot.pos.x, sy = y + slot.pos.y;
+                const length = each + (n < inputBudget % accept.length ? 1 : 0);
+                let first;
+                for (let k = 1; k <= length; k++) first = place(belt, sx + dx*k, sy + dy*k, (rotation + 180) % 360);
+                routes.push({ first, target: machine, length });
+                inputs.push({ first, item: slot.filter === "color" ? colors[n % 2] : shape });
+            }
+        }
+    });
+    requireTest(root.entityMgr.entities.size === buildings + 1, "Mixed entity count mismatch");
+    const paths = root.systemMgr.systems.belt.beltPaths;
+    requireTest(paths.length === routes.length, "Mixed path count mismatch");
+    const seen = new Set();
+    for (const route of routes) {
+        const path = route.first.components.Belt.assignedPath;
+        requireTest(path && !seen.has(path) && path.entityPath.length === route.length &&
+            path.boundAcceptor && path.computeAcceptingEntityAndSlot().entity === route.target, "Mixed route disconnected");
+        seen.add(path);
+    }
+    const feeds = inputs.map(({ first, item }) => {
+        const path = first.components.Belt.assignedPath;
+        const step = globalConfig.itemSpacingOnBelts * 2;
+        path.clearAllItems();
+        path.spacingToFirstItem = step / 2;
+        let distance = path.spacingToFirstItem;
+        while (distance + step <= path.totalLength) {
+            path.items.push([step, item]);
+            distance += step;
+        }
+        path.items.push([Math.max(0, path.totalLength - distance), item]);
+        return { path, item };
+    });
+    root.camera.desiredCenter = root.camera.desiredZoom = null;
+    // Show a processor and its input/output lanes in detail, not the whole map.
+    root.camera.center = new Vector(144, 145).multiplyScalar(globalConfig.tileSize);
+    root.camera.zoomLevel = 1;
+    root.camera.clampZoomLevel();
+    root.camera.clampToBounds();
+    root.queue.requireRedraw = true;
+    return { paths, feeds, machines, sinks, signals, moduleCounts, setupMs: performance.now() - started };
 }
 
 // Compare actual engine-produced stacks at several viewport positions without
@@ -219,12 +329,20 @@ export function installWebBenchmark(core) {
     const runButton = document.createElement("button");
     runButton.textContent = "Run benchmark";
     const status = document.createElement("span");
-    panel.append(label, select, runButton, status);
+    const scenarioSelect = document.createElement("select");
+    for (const [value, text] of [["belts", "Transport"], ["mixed", "Mixed factory (1000-10000)"]]) {
+        const option = document.createElement("option");
+        option.value = value; option.textContent = text;
+        scenarioSelect.appendChild(option);
+    }
+    panel.append(label, select, scenarioSelect, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched", scheduler = "bounded", itemCulling = "tile", laneLength = LANE_LENGTH, scenario = "belts" } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
+        requireTest(["belts", "mixed"].includes(scenario), "Unsupported scenario");
+        requireTest(scenario !== "mixed" || (buildings >= 1000 && buildings <= 10000), "Mixed size must be 1000-10000");
         requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
         requireTest(scheduler === "bounded" || scheduler === "legacy", "Unsupported scheduler");
         requireTest(itemCulling === "tile" || itemCulling === "legacy", "Unsupported item culling");
@@ -245,6 +363,10 @@ export function installWebBenchmark(core) {
         const originalPerformTicks = root.time.performTicks;
         const originalAlignedDraw = StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped;
         const originalPathDraw = BeltPath.prototype.draw;
+        const processorSystem = root.systemMgr.systems.itemProcessor;
+        const originalCharge = processorSystem.startNewCharge;
+        const chargeCounts = new Map();
+        let signalTicks = 0;
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
         let accepted = 0;
         const ticks = [], draws = [], intervals = [];
@@ -304,7 +426,17 @@ export function installWebBenchmark(core) {
                     return originalAlignedDraw.apply(this, args);
                 };
             }
-            const { paths, item, setupMs } = createFixture(root, buildings, laneLength);
+            const mixed = scenario === "mixed";
+            const factory = mixed ? createMixedFixture(root, buildings) : createFixture(root, buildings, laneLength);
+            const { paths, setupMs } = factory;
+            const feeds = mixed ? factory.feeds : paths.map(path => ({ path, item: factory.item }));
+            if (mixed) {
+                processorSystem.startNewCharge = function (entity) {
+                    const result = originalCharge.call(this, entity);
+                    if (measuring) chargeCounts.set(entity.uid, (chargeCounts.get(entity.uid) || 0) + 1);
+                    return result;
+                };
+            }
             const cullingCheck = verifyItemCulling(root, paths);
             if (profile) {
                 // Both A/B arms pay the same wrapper overhead.
@@ -331,7 +463,14 @@ export function installWebBenchmark(core) {
             root.signals.gameFrameStarted.add(onDraw);
             core.boundInternalTick = () => {
                 // Deterministic synthetic supply; injection uses the real belt acceptance API.
-                for (const path of paths) if (path.tryAcceptItem(item) && measuring) accepted++;
+                for (const { path, item } of feeds) if (path.tryAcceptItem(item) && measuring) accepted++;
+                if (mixed && signalTicks++ % 60 === 0) {
+                    for (const { provider } of factory.signals) {
+                        const component = provider.components.ConstantSignal;
+                        component.signal = component.signal === COLOR_ITEM_SINGLETONS.red ?
+                            COLOR_ITEM_SINGLETONS.blue : COLOR_ITEM_SINGLETONS.red;
+                    }
+                }
                 const start = performance.now();
                 const ok = originalTick();
                 if (measuring) ticks.push(performance.now() - start);
@@ -363,6 +502,35 @@ export function installWebBenchmark(core) {
             requireTest(draws.length > 0 && ticks.length > 0 && intervals.length > 0, "No frame/tick samples");
             requireTest(after.entities === before.entities && before.beltItems > 0 && after.beltItems > 0 && accepted > 0,
                 "Fixture did not remain active");
+            let mixedActivity = null;
+            if (mixed) {
+                const chargesByType = {};
+                let activeMachines = 0, activeSinks = 0, liveNetworks = 0;
+                for (const entity of factory.machines) {
+                    const charges = chargeCounts.get(entity.uid) || 0;
+                    if (charges) activeMachines++;
+                    const type = entity.components.ItemProcessor.type;
+                    chargesByType[type] = (chargesByType[type] || 0) + charges;
+                }
+                let sinkCharges = 0;
+                for (const entity of factory.sinks) {
+                    const charges = chargeCounts.get(entity.uid) || 0;
+                    if (charges) activeSinks++;
+                    sinkCharges += charges;
+                }
+                for (const { provider, receiver } of factory.signals) {
+                    const a = provider.components.WiredPins.slots[0].linkedNetwork;
+                    const b = receiver.components.WiredPins.slots[0].linkedNetwork;
+                    if (a && a === b && a.hasValue() && a.currentValue.equals(provider.components.ConstantSignal.signal)) liveNetworks++;
+                }
+                requireTest(activeMachines === factory.machines.length &&
+                    activeSinks === factory.sinks.length && liveNetworks === factory.signals.length,
+                    "Inactive mixed modules: " + JSON.stringify({ activeMachines, machines: factory.machines.length,
+                        activeSinks, sinks: factory.sinks.length, liveNetworks, networks: factory.signals.length }));
+                mixedActivity = { moduleCounts: factory.moduleCounts, chargesByType,
+                    activeMachines, activeSinks, liveNetworks, sinkCharges,
+                    sinkItemsPerSimulationSecond: sinkCharges / simulationSeconds };
+            }
             let saveMs = null;
             if (saveTest) {
                 const saveStart = performance.now();
@@ -371,8 +539,8 @@ export function installWebBenchmark(core) {
             }
             const settings = root.app.settings.getAllSettings();
             return {
-                schema: 1, scenario: laneLength === LANE_LENGTH ? "belt-trash-lanes-v1" : "long-belt-trash-lanes-v1",
-                buildings, lanes: paths.length, laneLength, seed: SEED,
+                schema: 1, scenario: mixed ? "mixed-factory-v1" : laneLength === LANE_LENGTH ? "belt-trash-lanes-v1" : "long-belt-trash-lanes-v1",
+                buildings, lanes: paths.length, laneLength: mixed ? null : laneLength, seed: SEED, mixedActivity,
                 setupMs, warmupMs, elapsedMs, fps: draws.length * 1000 / elapsedMs,
                 ticksPerSecond: ticks.length * 1000 / elapsedMs,
                 simulationSeconds, simulationRatio: simulationSeconds * 1000 / elapsedMs,
@@ -409,6 +577,7 @@ export function installWebBenchmark(core) {
                 core.boundInternalTick = originalTick;
                 core.draw = originalDraw;
                 root.automaticSave.update = originalAutosave;
+                processorSystem.startNewCharge = originalCharge;
                 root.time.usesWebCatchup = originalCatchup;
                 root.time.internalAddDeltaToBudget = originalAddBudget;
                 root.time.performTicks = originalPerformTicks;
@@ -420,11 +589,14 @@ export function installWebBenchmark(core) {
     window.__shapezBenchmark = { run };
     runButton.addEventListener("click", async () => {
         try {
-            const result = await run({ buildings: Number(select.value) });
+            const scenario = scenarioSelect.value;
+            const result = await run({ buildings: Number(select.value), scenario,
+                warmupMs: scenario === "mixed" ? 12000 : 3000,
+                sampleMs: scenario === "mixed" ? 20000 : 10000 });
             status.textContent = " · " + result.fps.toFixed(1) + " FPS; " + (result.simulationRatio * 100).toFixed(0) + "% simulation";
             const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
             const link = document.createElement("a");
-            link.href = blobUrl; link.download = "shapez-benchmark-" + result.buildings + ".json";
+            link.href = blobUrl; link.download = "shapez-benchmark-" + result.scenario + "-" + result.buildings + ".json";
             link.textContent = " Download JSON"; link.style.color = "white";
             panel.appendChild(link);
             root.signals.aboutToDestruct.add(() => URL.revokeObjectURL(blobUrl));
