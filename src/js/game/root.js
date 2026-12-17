@@ -223,6 +223,10 @@ export class GameRoot {
             this.camera.cleanup();
         }
 
+        if (this.buffers) {
+            this.buffers.dispose();
+        }
+
         // Finally free all properties
         for (const prop in this) {
             if (Object.hasOwn(this, prop)) {

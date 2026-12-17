@@ -1,6 +1,6 @@
 import { makeOffscreenBuffer } from "../../../core/buffer_utils";
 import { ClickDetector } from "../../../core/click_detector";
-import { globalConfig } from "../../../core/config";
+import { globalConfig, SUPPORT_TOUCH } from "../../../core/config";
 import { DrawParameters } from "../../../core/draw_parameters";
 import { drawRotatedSprite } from "../../../core/draw_utils";
 import { Loader } from "../../../core/loader";
@@ -46,10 +46,125 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
         const compact = this.root.app.settings.getAllSettings().compactBuildingInfo;
         this.element.classList.toggle("compact", compact);
         this.variantsElement.classList.toggle("compact", compact);
+
+        if (SUPPORT_TOUCH) {
+            this.touchControls = makeDiv(parent, "ingame_HUD_TouchControls");
+            this.touchControls.hidden = this.root.app.lastInputMode !== "touch";
+            this.touchDirectionGuide = makeDiv(this.touchControls, null, ["touch-direction"], "—");
+            this.touchDirectionGuide.setAttribute("aria-label", T.ingame.touchControls.direction);
+            this.touchDirectionGuide.title = T.ingame.touchControls.direction;
+            const actions = [
+                ["rotate", T.ingame.touchControls.rotate, () => {
+                    if (this.currentMetaBuilding.get()) this.tryRotate();
+                    else this.root.hud.parts.blueprintPlacer?.rotateBlueprint();
+                }],
+                ["erase", T.ingame.touchControls.erase, () => {
+                    this.abortPlacement();
+                    this.root.hud.parts.blueprintPlacer?.abortPlacement();
+                    this.root.hud.parts.massSelector?.clearSelection();
+                    this.abortDragging();
+                    this.root.camera.touchDeleteMode = !this.root.camera.touchDeleteMode;
+                    this.syncTouchDeleteMode();
+                }]
+            ];
+            for (const [id, label, action] of actions) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "styledButton touch-" + id;
+                button.textContent = label;
+                this.touchControls.appendChild(button);
+                this.trackClicks(button, action, { consumeEvents: true });
+                if (id === "erase") this.touchEraseButton = button;
+            }
+            this.syncTouchDeleteMode();
+        }
+    }
+
+    openTouchContextMenu(screenPos, worldPos) {
+        const parts = this.root.hud.parts;
+        const camera = this.root.camera;
+        if (camera.touchDeleteMode || camera.getTouchPlacementSelection() ||
+            this.root.hud.hasBlockingOverlayOpen()) return;
+
+        const labels = T.ingame.touchContext;
+        const options = [];
+        const actions = new Map();
+        const add = (id, text, action) => {
+            options.push({ value: id, text });
+            actions.set(id, action);
+        };
+        const atPressedPosition = action => {
+            const previous = this.root.app.mousePosition;
+            this.root.app.mousePosition = camera.worldToScreen(worldPos);
+            try { action(); } finally { this.root.app.mousePosition = previous; }
+        };
+
+        if (parts.waypoints) {
+            add("marker", labels.marker, () => parts.waypoints.requestSaveMarker({ worldPos }));
+            let existing;
+            atPressedPosition(() => { existing = parts.waypoints.findCurrentIntersectedWaypoint(); });
+            if (existing && parts.waypoints.isWaypointDeletable(existing)) {
+                add("editMarker", labels.editMarker, () => parts.waypoints.requestSaveMarker({ waypoint: existing }));
+            }
+            add("hub", labels.hub, () => {
+                const hub = parts.waypoints.waypoints.find(w => !w.label);
+                if (hub) parts.waypoints.moveToWaypoint(hub);
+            });
+        }
+        if (!camera.getIsMapOverlayActive()) {
+            const selector = parts.massSelector;
+            add("pick", labels.pick, () => atPressedPosition(() => this.startPipette()));
+            if (selector) {
+                add("select", selector.touchSelectionMode ? labels.cancelSelect : labels.select, () => {
+                    const wasSelecting = selector.touchSelectionMode;
+                    selector.clearSelection();
+                    selector.touchSelectionMode = !wasSelecting;
+                });
+                if (selector.selectedUids.size) {
+                    add("copy", labels.copy, () => selector.startCopy());
+                    add("cut", labels.cut, () => selector.confirmCut());
+                    add("delete", labels.delete, () => selector.confirmDelete());
+                    add("clearBelts", labels.clearBelts, () => selector.clearBelts());
+                    add("clearSelection", labels.clearSelection, () => selector.clearSelection());
+                }
+            }
+            if (parts.blueprintPlacer?.lastBlueprintUsed?.layer === this.root.currentLayer) {
+                add("paste", labels.paste, () => parts.blueprintPlacer.pasteBlueprint());
+            }
+        }
+        if (parts.wiresOverlay && this.root.gameMode.getSupportsWires()) {
+            add("layer", labels.layer, () => parts.wiresOverlay.switchLayers());
+        }
+        if (!options.length) return;
+        // Reuse the existing scrollable dialog and game actions, including unlock
+        // checks and destructive-action confirmations, rather than inventing new rules.
+        const { optionSelected } = parts.dialogs.showOptionChooser(labels.title, { options, active: "" });
+        // The chooser dispatches its selection before closing. Wait for the
+        // current call stack to finish so nested dialogs open on a clean stack.
+        optionSelected.add(id => Promise.resolve().then(() => actions.get(id)?.()));
+    }
+
+    syncTouchDeleteMode() {
+        if (!this.touchEraseButton) return;
+        this.touchEraseButton.setAttribute("aria-pressed", String(this.root.camera.touchDeleteMode));
     }
 
     initialize() {
         super.initialize();
+        if (this.touchControls) {
+            this.touchInputActive = this.root.app.lastInputMode === "touch";
+            document.body.classList.toggle("touch-hud", this.touchInputActive);
+            this.touchToolbarObserver = new ResizeObserver(entries => {
+                const height = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect.height ?? 0;
+                document.body.style.setProperty("--touch-toolbar-height", Math.ceil(height) + "px");
+            });
+            this.root.hud.signals.selectedPlacementBuildingChanged.add(building => {
+                if (building) {
+                    this.root.camera.touchDeleteMode = false;
+                    this.syncTouchDeleteMode();
+                }
+            }, this);
+        }
 
         // Bind to signals
         this.signals.variantChanged.add(this.rerenderVariants, this);
@@ -158,6 +273,12 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
     cleanup() {
         super.cleanup();
         this.cleanupVariantClickDetectors();
+        if (this.touchControls) {
+            this.touchToolbarObserver?.disconnect();
+            this.touchControls.remove();
+            document.body.classList.remove("touch-hud");
+            document.body.style.removeProperty("--touch-toolbar-height");
+        }
     }
 
     /**
@@ -236,6 +357,45 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
      *
      * @param {DrawParameters} parameters
      */
+    update() {
+        super.update();
+        if (this.touchControls) {
+            // Place the controls inside the active toolbar's first grid row.
+            // Moving only when the edit layer changes avoids per-frame layout reads.
+            const toolbar = this.root.currentLayer === "wires"
+                ? this.root.hud.parts.wiresToolbar : this.root.hud.parts.buildingsToolbar;
+            if (toolbar?.element && this.touchControls.parentElement !== toolbar.element) {
+                toolbar.element.prepend(this.touchControls);
+                this.touchToolbarObserver?.disconnect();
+                this.touchToolbarObserver?.observe(toolbar.element);
+            }
+            const touchActive = this.root.app.lastInputMode === "touch";
+            if (this.touchInputActive !== touchActive) {
+                this.touchInputActive = touchActive;
+                document.body.classList.toggle("touch-hud", touchActive);
+                if (!touchActive) {
+                    this.root.camera.touchDeleteMode = false;
+                    if (this.root.hud.parts.massSelector) this.root.hud.parts.massSelector.touchSelectionMode = false;
+                    this.syncTouchDeleteMode();
+                }
+            }
+            const hidden = !touchActive || !toolbar?.element || this.root.hud.hasBlockingOverlayOpen() ||
+                this.root.camera.getIsMapOverlayActive();
+            if (this.touchControls.hidden !== hidden) this.touchControls.hidden = hidden;
+            const selected = this.currentMetaBuilding.get();
+            const rotation = ((this.currentBaseRotation % 360) + 360) % 360;
+            const direction = selected ? ["↑", "→", "↓", "←"][Math.round(rotation / 90) % 4] : "—";
+            const label = this.root.hud.parts.massSelector?.touchSelectionMode
+                ? T.ingame.touchContext.selecting
+                : selected ? direction + " " + rotation + "°" : "—";
+            if (this.touchDirectionGuide.textContent !== label) this.touchDirectionGuide.textContent = label;
+            const rotationValue = selected ? String(rotation) : "";
+            if (this.touchDirectionGuide.dataset.rotation !== rotationValue) {
+                this.touchDirectionGuide.dataset.rotation = rotationValue;
+            }
+        }
+    }
+
     draw(parameters) {
         if (this.root.camera.getIsMapOverlayActive()) {
             // Dont allow placing in overview mode
@@ -252,8 +412,12 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
             return;
         }
 
+        // For touch, show the ordinary blue placement sprite only while a finger
+        // is positioning the selected building. Do not leave a stale cursor on release.
+        if (this.root.camera.lastInputWasTouch && this.root.camera.touchPlacementSelection !== metaBuilding) return;
+
         // Draw direction lock
-        if (this.isDirectionLockActive) {
+        if (this.isDirectionLockActive && !this.root.camera.touchPlacementSelection) {
             this.drawDirectionLock(parameters);
         } else {
             this.drawRegularPlacement(parameters);
@@ -385,7 +549,10 @@ export class HUDBuildingPlacer extends HUDBuildingPlacerLogic {
 
         // HACK to draw the entity sprite
         const previewSprite = metaBuilding.getBlueprintSprite(rotationVariant, this.currentVariant.get());
-        staticComp.origin = worldPos.divideScalar(globalConfig.tileSize).subScalars(0.5, 0.5);
+        // Touch placement preview and committed building use exactly the same tile.
+        // Keep the original smooth cursor preview for mouse users.
+        staticComp.origin = this.root.camera.lastInputWasTouch
+            ? mouseTile : worldPos.divideScalar(globalConfig.tileSize).subScalars(0.5, 0.5);
         staticComp.drawSpriteOnBoundsClipped(parameters, previewSprite);
         staticComp.origin = mouseTile;
 

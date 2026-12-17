@@ -4,7 +4,9 @@ import { PuzzlePlayGameMode } from "./modes/puzzle_play";
 import { RegularGameMode } from "./modes/regular";
 
 export function initGameModeRegistry() {
-    gGameModeRegistry.register(PuzzleEditGameMode);
-    gGameModeRegistry.register(PuzzlePlayGameMode);
+    if (typeof ipcRenderer !== "undefined") {
+        gGameModeRegistry.register(PuzzleEditGameMode);
+        gGameModeRegistry.register(PuzzlePlayGameMode);
+    }
     gGameModeRegistry.register(RegularGameMode);
 }

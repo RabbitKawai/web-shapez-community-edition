@@ -86,6 +86,7 @@ mainMenu:
             Playing the Puzzle DLC is not possible with mods. Please disable all mods to play the DLC.
 
 puzzleMenu:
+    offlineNotice: Online puzzles are unavailable without a server connection. You can still open the puzzle editor, but offline puzzles cannot be saved or published.
     play: Play
     edit: Edit
     title: Puzzle Mode
@@ -151,6 +152,9 @@ puzzleMenu:
             Your puzzle autocompletes itself! Please make sure your constant producers are not directly delivering to your goal acceptors.
 
 dialogs:
+    saveWriteFailed:
+        title: Save failed
+        desc: Your latest progress could not be saved. The current game is still open. Free up storage or check your browser permissions, then try saving again.
     buttons:
         ok: OK
         delete: Delete
@@ -382,6 +386,27 @@ dialogs:
             Error Message:
 
 ingame:
+    touchContext:
+        title: Actions
+        marker: Add marker
+        editMarker: Edit marker
+        hub: Return to hub
+        pick: Pick building or resource
+        select: Select area
+        selecting: Select area
+        cancelSelect: Cancel area selection mode
+        copy: Copy selected buildings
+        cut: Cut selected buildings
+        delete: Delete selected buildings
+        clearBelts: Clear selected belts and buildings
+        clearSelection: Clear selection
+        paste: Paste last blueprint
+        layer: Switch building / wires layer
+    touchControls:
+        rotate: Rotate
+        cancel: Cancel
+        erase: Erase
+        direction: Placement direction
     # This is shown in the top left corner and displays useful keybindings in
     # every situation
     keybindingsOverlay:
@@ -1039,9 +1064,9 @@ settings:
 
     labels:
         uiScale:
-            title: Interface scale
+            title: GUI size
             description: >-
-                Changes the size of the user interface. The interface will still scale based on your device's resolution, but this setting controls the amount of scaling.
+                Adjusts the size of menus, HUD and text from 60% to 200% of the device's normal interface size.
             scales:
                 super_small: Super small
                 small: Small
@@ -1185,6 +1210,16 @@ settings:
             description: >-
                 Enabled by default, clears the cursor whenever you right click while you have a building selected for placement. If disabled, you can delete buildings by right-clicking while placing
                 a building.
+
+        limitRenderResolution:
+            title: Limit rendering resolution (Ugly)
+            description: Caps the game canvas at approximately 1280 x 800 pixels without changing the game simulation or UI size.
+        limitCanvasCache:
+            title: Reduce canvas cache memory
+            description: Limits unused canvas buffers to 16 MiB instead of 64 MiB. Does not limit the memory required by active game objects.
+        disableMenuAnimation:
+            title: Disable animated menu background
+            description: Removes the background video from the main menu. Changes apply when returning to the menu.
 
         lowQualityTextures:
             title: Low quality textures (Ugly)

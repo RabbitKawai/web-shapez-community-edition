@@ -75,6 +75,8 @@ export class ModLoader {
     }
 
     async initMods() {
+        // Native mod discovery and mod:// URLs are not supported in browsers yet.
+        if (typeof ipcRenderer === "undefined") return;
         this.exposeExports();
         const queue: ModQueueEntry[] = await ipcRenderer.invoke("get-mods");
 

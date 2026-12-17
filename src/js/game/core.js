@@ -5,6 +5,7 @@ import { BufferMaintainer } from "../core/buffer_maintainer";
 import { getBufferStats } from "../core/buffer_utils";
 import { globalConfig } from "../core/config";
 import { getDeviceDPI, resizeHighDPICanvas } from "../core/dpi_manager";
+import { getGameRenderDpi } from "../core/web_performance";
 import { DrawParameters } from "../core/draw_parameters";
 import { gMetaBuildingRegistry } from "../core/global_registries";
 import { Logger } from "../core/logging";
@@ -298,7 +299,8 @@ export class GameCore {
     resize(w, h) {
         this.root.gameWidth = w;
         this.root.gameHeight = h;
-        resizeHighDPICanvas(this.root.canvas, w, h, globalConfig.smoothing.smoothMainCanvas);
+        this.renderDpi = getGameRenderDpi(w, h, getDeviceDPI());
+        resizeHighDPICanvas(this.root.canvas, w, h, globalConfig.smoothing.smoothMainCanvas, this.renderDpi);
         this.root.signals.resized.dispatch(w, h);
         this.root.queue.requireRedraw = true;
     }
@@ -343,7 +345,7 @@ export class GameCore {
         const zoomLevel = root.camera.zoomLevel;
         const lowQuality = root.app.settings.getAllSettings().lowQualityTextures;
         const effectiveZoomLevel =
-            (zoomLevel / globalConfig.assetsDpi) * getDeviceDPI() * globalConfig.assetsSharpness;
+            (zoomLevel / globalConfig.assetsDpi) * this.renderDpi * globalConfig.assetsSharpness;
 
         let desiredAtlasScale = "0.25";
         if (effectiveZoomLevel > 0.5 && !lowQuality) {

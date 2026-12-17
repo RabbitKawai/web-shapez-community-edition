@@ -18,7 +18,7 @@ export class DynamicTickrate {
         this.averageTickDuration = 0;
 
         this.accumulatedFps = 0;
-        this.accumulatedFpsLastUpdate = 0;
+        this.accumulatedFpsLastUpdate = performance.now();
 
         this.averageFps = 60;
 
@@ -37,7 +37,7 @@ export class DynamicTickrate {
         const now = performance.now();
         const timeDuration = now - this.accumulatedFpsLastUpdate;
         if (timeDuration > fpsAccumulationTime) {
-            const avgFps = (this.accumulatedFps / fpsAccumulationTime) * 1000;
+            const avgFps = (this.accumulatedFps / timeDuration) * 1000;
             this.averageFps = avgFps;
             this.accumulatedFps = 0;
             this.accumulatedFpsLastUpdate = now;
@@ -80,15 +80,14 @@ export class DynamicTickrate {
 
         if (this.capturedTicks.length > this.currentTickRate * 2) {
             // Take only a portion of the ticks
-            this.capturedTicks.sort();
-            this.capturedTicks.splice(0, 10);
-            this.capturedTicks.splice(this.capturedTicks.length - 11, 10);
-
+            this.capturedTicks.sort((a, b) => a - b);
+            const trim = Math.min(10, Math.floor((this.capturedTicks.length - 1) / 2));
+            const end = this.capturedTicks.length - trim;
             let average = 0;
-            for (let i = 0; i < this.capturedTicks.length; ++i) {
+            for (let i = trim; i < end; ++i) {
                 average += this.capturedTicks[i];
             }
-            average /= this.capturedTicks.length;
+            average /= end - trim;
 
             this.averageTickDuration = average;
 
@@ -100,7 +99,7 @@ export class DynamicTickrate {
             //     this.decreaseTickRate();
             // }
 
-            this.capturedTicks = [];
+            this.capturedTicks.length = 0;
         }
     }
 

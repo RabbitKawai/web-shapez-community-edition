@@ -257,13 +257,18 @@ export class StaticMapEntityComponent extends Component {
      * @param {Vector=} overridePosition Whether to drwa the entity at a different location
      * @param {boolean=} pixelAligned
      * Whether to round the canvas coordinates, to avoid issues with transparency between tiling images
+     * @param {{transform: DOMMatrix|null, matrices: Array<DOMMatrix>, batch?: boolean, activeRotation?: number|null}=} pixelAlignmentCache
+     * Optional cache scoped to consecutive draws with the same canvas transform.
+     * In batch mode the caller MUST restore the original transform in a finally block.
+     * Only use batch mode with sprites that do not mutate the context transform.
      */
     drawSpriteOnBoundsClipped(
         parameters,
         sprite,
         extrudePixels = 0,
         overridePosition = null,
-        pixelAligned = false
+        pixelAligned = false,
+        pixelAlignmentCache = null
     ) {
         if (!this.shouldBeDrawn(parameters) && !overridePosition) {
             return;
@@ -313,8 +318,16 @@ export class StaticMapEntityComponent extends Component {
         const cornerY = worldY + tileCenter.y - rotatedTileCenter.y;
         const offset = size.rotateFastMultipleOf90(this.rotation);
 
-        const transform = parameters.context.getTransform();
-        const matrix = new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform);
+        // A belt chunk draws consecutive sprites at the same camera transform.
+        // Reuse the exact native matrix operations and rounding, not an approximation.
+        const transform = pixelAlignmentCache
+            ? (pixelAlignmentCache.transform ??= parameters.context.getTransform())
+            : parameters.context.getTransform();
+        const rotationIndex = this.rotation / 90;
+        const matrix = pixelAlignmentCache
+            ? (pixelAlignmentCache.matrices[rotationIndex] ??=
+                new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform))
+            : new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform);
         let { x: x1, y: y1 } = matrix.transformPoint(
             new DOMPoint(cornerX - extrudePixels * offset.x, cornerY - extrudePixels * offset.y)
         );
@@ -342,9 +355,20 @@ export class StaticMapEntityComponent extends Component {
             return;
         }
 
-        parameters.context.resetTransform();
-        parameters.context.rotate(Math.radians(this.rotation));
-        sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
-        parameters.context.setTransform(transform);
+        if (pixelAlignmentCache?.batch) {
+            // Keep the previous sprite's rotation if it is identical. Draw order,
+            // native rotation, rounded coordinates and atlas sampling are unchanged.
+            if (pixelAlignmentCache.activeRotation !== this.rotation) {
+                pixelAlignmentCache.activeRotation = this.rotation;
+                parameters.context.resetTransform();
+                parameters.context.rotate(Math.radians(this.rotation));
+            }
+            sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
+        } else {
+            parameters.context.resetTransform();
+            parameters.context.rotate(Math.radians(this.rotation));
+            sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
+            parameters.context.setTransform(transform);
+        }
     }
 }

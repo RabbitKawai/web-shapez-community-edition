@@ -82,8 +82,9 @@ export const globalConfig = {
     debug,
 };
 
-export const IS_MOBILE = navigator.userAgentData.mobile;
-export const SUPPORT_TOUCH = IS_MOBILE;
+export const IS_MOBILE = navigator.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+// Support touch-capable Chromebooks and desktop-mode tablets without forcing mobile UI.
+export const SUPPORT_TOUCH = IS_MOBILE || navigator.maxTouchPoints > 0;
 
 // Automatic calculations
 globalConfig.minerSpeedItemsPerSecond = globalConfig.beltSpeedItemsPerSecond / 5;

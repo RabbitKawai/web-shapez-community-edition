@@ -47,29 +47,35 @@ export class PuzzleMenuState extends TextualGameState {
         return T.puzzleMenu.title;
     }
     /**
-     * Overrides the GameState implementation to provide our own html
+     * Provide the custom puzzle header and actions through the current layout API.
      */
-    internalGetFullHtml() {
-        let headerHtml = `
+    getContentLayout() {
+        const online = this.app.clientApi.isLoggedIn();
+        const headerHtml = `
             <div class="headerBar">
                 <h1><button class="backButton"></button> ${this.getStateHeaderTitle()}</h1>
 
                 <div class="actions">
-                    <button class="styledButton loadPuzzle">${T.puzzleMenu.loadPuzzle}</button>
+                    ${online ? `<button class="styledButton loadPuzzle">${T.puzzleMenu.loadPuzzle}</button>` : ""}
                     <button class="styledButton createPuzzle">+ ${T.puzzleMenu.createPuzzle}</button>
                 </div>
 
             </div>`;
 
-        return `
+        const template = document.createElement("template");
+        template.innerHTML = `
             ${headerHtml}
             <div class="container">
                     ${this.getInnerHTML()}
             </div>
         `;
+        return template.content;
     }
 
     getMainContentHTML() {
+        if (!this.app.clientApi.isLoggedIn()) {
+            return `<div class="offlineNotice"><h2>${T.dialogs.offlineMode.title}</h2><p>${T.puzzleMenu.offlineNotice}</p></div>`;
+        }
         let html = `
                 <div class="categoryChooser">
 
@@ -522,6 +528,10 @@ export class PuzzleMenuState extends TextualGameState {
     }
 
     onEnter(payload) {
+        this.trackClicks(this.htmlElement.querySelector("button.createPuzzle"), () => this.createNewPuzzle());
+        if (!this.app.clientApi.isLoggedIn()) return;
+        this.trackClicks(this.htmlElement.querySelector("button.loadPuzzle"), () => this.loadPuzzle());
+
         if (payload.continueQueue) {
             logger.log("Continuing puzzle queue:", payload);
             this.playPuzzle(payload.continueQueue[0], payload.continueQueue.slice(1));
@@ -547,8 +557,6 @@ export class PuzzleMenuState extends TextualGameState {
             this.trackClicks(button, () => this.selectRootCategory(rootCategory));
         }
 
-        this.trackClicks(this.htmlElement.querySelector("button.createPuzzle"), () => this.createNewPuzzle());
-        this.trackClicks(this.htmlElement.querySelector("button.loadPuzzle"), () => this.loadPuzzle());
     }
 
     loadPuzzle() {

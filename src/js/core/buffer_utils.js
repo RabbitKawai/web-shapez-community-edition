@@ -1,6 +1,6 @@
 import { globalConfig } from "./config";
 import { Logger } from "./logging";
-import { fastArrayDelete } from "./utils";
+import { isCanvasCacheLimited } from "./web_performance";
 
 const logger = new Logger("buffer_utils");
 
@@ -12,13 +12,13 @@ const logger = new Logger("buffer_utils");
  */
 
 /**
- * @type {Array<CanvasCacheEntry>}
+ * @type {Map<HTMLCanvasElement, CanvasCacheEntry>}
  */
-const registeredCanvas = [];
+const registeredCanvas = new Map();
 
 /**
- * Buckets for each width * height combination
- * @type {Map<number, Array<CanvasCacheEntry>>}
+ * Buckets for each exact width and height combination
+ * @type {Map<string, Array<CanvasCacheEntry>>}
  */
 const freeCanvasBuckets = new Map();
 
@@ -64,14 +64,16 @@ export function getBufferStats() {
  * Clears the backlog buffers if they grew too much
  */
 export function clearBufferBacklog() {
-    freeCanvasBuckets.forEach(bucket => {
-        while (bucket.length > 500) {
-            const entry = bucket[bucket.length - 1];
+    // Bound total cached pixel memory, not merely the count in each size bucket.
+    const budget = (isCanvasCacheLimited() ? 16 : 64) * 1024 * 1024;
+    freeCanvasBuckets.forEach((bucket, key) => {
+        while (bucket.length > 64 || (bucket.length && stats.backlogVramUsage > budget)) {
+            const entry = bucket.pop();
             stats.backlogVramUsage -= getBufferVramUsageBytes(entry.canvas);
-            delete entry.canvas;
-            delete entry.context;
-            bucket.pop();
+            entry.canvas.width = 0;
+            entry.canvas.height = 0;
         }
+        if (!bucket.length) freeCanvasBuckets.delete(key);
     });
 }
 
@@ -96,28 +98,24 @@ export function makeOffscreenBuffer(w, h, { smooth = true, reusable = true, labe
     let context = null;
 
     // Ok, search in cache first
-    const bucket = freeCanvasBuckets.get(w * h) || [];
+    const key = w + "x" + h;
+    const bucket = freeCanvasBuckets.get(key);
 
-    for (let i = 0; i < bucket.length; ++i) {
-        const { canvas: useableCanvas, context: useableContext } = bucket[i];
-        if (useableCanvas.width === w && useableCanvas.height === h) {
-            // Ok we found one
-            canvas = useableCanvas;
-            context = useableContext;
+    if (bucket && bucket.length) {
+        const entry = bucket.pop();
+        canvas = entry.canvas;
+        context = entry.context;
+        if (!bucket.length) freeCanvasBuckets.delete(key);
 
-            // Restore past state
-            context.restore();
-            context.save();
-            context.clearRect(0, 0, canvas.width, canvas.height);
+        // Restore the same initial context state as a newly allocated buffer.
+        context.restore();
+        context.save();
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.style.removeProperty("width");
+        canvas.style.removeProperty("height");
 
-            delete canvas.style.width;
-            delete canvas.style.height;
-
-            stats.numReused++;
-            stats.backlogVramUsage -= getBufferVramUsageBytes(canvas);
-            fastArrayDelete(bucket, i);
-            break;
-        }
+        stats.numReused++;
+        stats.backlogVramUsage -= getBufferVramUsageBytes(canvas);
     }
 
     // None found , create new one
@@ -152,7 +150,11 @@ export function makeOffscreenBuffer(w, h, { smooth = true, reusable = true, labe
  * @param {HTMLCanvasElement} canvas
  */
 export function registerCanvas(canvas, context) {
-    registeredCanvas.push({ canvas, context });
+    if (registeredCanvas.has(canvas)) {
+        logger.error("Tried to register a canvas twice");
+        return;
+    }
+    registeredCanvas.set(canvas, { canvas, context });
 
     stats.bufferCount += 1;
     const bytesUsed = getBufferVramUsageBytes(canvas);
@@ -166,24 +168,14 @@ export function registerCanvas(canvas, context) {
 export function freeCanvas(canvas) {
     assert(canvas, "Canvas is empty");
 
-    let index = -1;
-    let data = null;
-
-    for (let i = 0; i < registeredCanvas.length; ++i) {
-        if (registeredCanvas[i].canvas === canvas) {
-            index = i;
-            data = registeredCanvas[i];
-            break;
-        }
-    }
-
-    if (index < 0) {
+    const data = registeredCanvas.get(canvas);
+    if (!data) {
         logger.error("Tried to free unregistered canvas of size", canvas.width, canvas.height);
         return;
     }
-    fastArrayDelete(registeredCanvas, index);
+    registeredCanvas.delete(canvas);
 
-    const key = canvas.width * canvas.height;
+    const key = canvas.width + "x" + canvas.height;
     const bucket = freeCanvasBuckets.get(key);
     if (bucket) {
         bucket.push(data);

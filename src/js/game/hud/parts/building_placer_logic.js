@@ -134,6 +134,7 @@ export class HUDBuildingPlacerLogic extends BaseHUDPart {
         this.root.camera.downPreHandler.add(this.onMouseDown, this);
         this.root.camera.movePreHandler.add(this.onMouseMove, this);
         this.root.camera.upPostHandler.add(this.onMouseUp, this);
+        this.root.camera.touchGestureCanceled.add(this.abortDragging, this);
     }
 
     /**
@@ -191,6 +192,7 @@ export class HUDBuildingPlacerLogic extends BaseHUDPart {
         const metaBuilding = this.currentMetaBuilding.get();
         return (
             metaBuilding &&
+            !this.root.camera.touchContinuousMode &&
             metaBuilding.getHasDirectionLockAvailable(this.currentVariant.get()) &&
             this.root.keyMapper.getBinding(KEYMAPPINGS.placementModifiers.lockBeltDirection).pressed
         );
@@ -249,7 +251,7 @@ export class HUDBuildingPlacerLogic extends BaseHUDPart {
      * Aborts any dragging
      */
     abortDragging() {
-        this.currentlyDragging = true;
+        this.currentlyDragging = false;
         this.currentlyDeleting = false;
         this.initialPlacementVector = null;
         this.lastDragTile = null;
@@ -677,6 +679,17 @@ export class HUDBuildingPlacerLogic extends BaseHUDPart {
      * @param {Vector} pos
      * @param {enumMouseButton} button
      */
+    commitTouchPlacement(pos) {
+        this.abortDragging();
+        const building = this.currentMetaBuilding.get();
+        if (!building || this.root.hud.hasBlockingOverlayOpen() ||
+            this.root.camera.getIsMapOverlayActive()) return false;
+        const tile = this.root.camera.screenToWorld(pos).toTileSpace();
+        if (!this.tryPlaceCurrentBuildingAt(tile)) return false;
+        this.root.soundProxy.playUi(building.getPlacementSound());
+        return true;
+    }
+
     onMouseDown(pos, button) {
         if (this.root.camera.getIsMapOverlayActive()) {
             // We do not allow dragging if the overlay is active
