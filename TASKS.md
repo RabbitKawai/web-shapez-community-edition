@@ -7,4 +7,4 @@
 - TODO P4–P6 Run 60 minutes with autosaves, track memory and test Safari and touch layouts.
 - BLOCKED N4500 measurements require the target Chromebook.
 - TODO P7 Check public corresponding source and asset notices before release.
-- IMPLEMENTED P0 Guard new games and imports at 30 saves without automatic eviction.
+- VERIFIED P0 Guard new games and imports at 30 saves without automatic eviction.
