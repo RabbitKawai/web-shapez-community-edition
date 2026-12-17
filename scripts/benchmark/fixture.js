@@ -3,6 +3,8 @@ import { globalConfig } from "../core/config";
 import { getBufferStats } from "../core/buffer_utils";
 import { gMetaBuildingRegistry } from "../core/global_registries";
 import { Vector } from "../core/vector";
+import { Rectangle } from "../core/rectangle";
+import { StaticMapEntityComponent } from "./components/static_map_entity";
 import { MetaBeltBuilding } from "./buildings/belt";
 import { MetaTrashBuilding } from "./buildings/trash";
 import { defaultBuildingVariant } from "./meta_building";
@@ -89,6 +91,59 @@ function createFixture(root, buildings) {
     return { paths, item, setupMs: performance.now() - started };
 }
 
+// Validate exact pixel output and restored canvas transforms using the real
+// browser Canvas2D implementation, including fractional DPR/zoom and all rotations.
+function verifyPixelAlignment() {
+    const matrices = [
+        [1, 0, 0, 1, 117.5, 121.5],
+        [1.37, 0, 0, 1.37, 108.25, 113.75],
+        [2.25, 0, 0, 2.25, 128.5, 134.5],
+        [0.73, 0, 0, 0.73, 110.4, 102.9],
+    ];
+    let uncachedReads = 0, cachedReads = 0;
+    const render = (transform, cached) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 256;
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(...transform);
+        const originalGetTransform = ctx.getTransform.bind(ctx);
+        ctx.getTransform = () => {
+            if (cached) cachedReads++;
+            else uncachedReads++;
+            return originalGetTransform();
+        };
+        const params = { context: ctx, visibleRect: new Rectangle(-1000, -1000, 2000, 2000) };
+        const cache = cached ? { transform: null, matrices: [] } : null;
+        const sprite = {
+            drawCached(p, x, y, w, h) {
+                p.context.fillStyle = "#b57331";
+                p.context.fillRect(x, y, w, h);
+                p.context.fillStyle = "#216ab4";
+                p.context.fillRect(x + w / 4, y + h / 5, w / 3, h / 2);
+            }
+        };
+        for (let i = 0; i < 16; i++) {
+            const component = Object.create(StaticMapEntityComponent.prototype);
+            component.origin = new Vector(i % 4 - 2, Math.floor(i / 4) - 2);
+            component.rotation = i % 4 * 90;
+            component.getTileSize = () => new Vector(1, 1);
+            component.drawSpriteOnBoundsClipped(params, sprite, 0, null, true, cache);
+            const actual = originalGetTransform();
+            requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === transform[j]),
+                "Pixel-aligned draw did not restore canvas transform");
+        }
+        return ctx.getImageData(0, 0, 256, 256).data;
+    };
+    for (const transform of matrices) {
+        const oldPixels = render(transform, false);
+        const newPixels = render(transform, true);
+        requireTest(oldPixels.every((value, index) => value === newPixels[index]), "Pixel alignment changed");
+    }
+    requireTest(cachedReads === matrices.length && uncachedReads === matrices.length * 16,
+        "Transform cache did not eliminate repeated native reads");
+    return { cases: matrices.length * 16, uncachedReads, cachedReads, identicalPixels: true };
+}
+
 export function installWebBenchmark(core) {
     const root = core.root;
     let used = false;
@@ -113,7 +168,7 @@ export function installWebBenchmark(core) {
     panel.append(label, select, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
         requireTest(Number.isFinite(warmupMs) && warmupMs >= 1000 && warmupMs <= 60000, "Invalid warmup");
@@ -130,13 +185,47 @@ export function installWebBenchmark(core) {
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
         let accepted = 0;
         const ticks = [], draws = [], intervals = [];
+        const stageTotals = {};
+        const restoreStages = [];
+        const instrument = (obj, method, name) => {
+            if (!obj || typeof obj[method] !== "function") return;
+            const original = obj[method];
+            stageTotals[name] = { calls: 0, totalMs: 0 };
+            obj[method] = function (...args) {
+                if (!measuring) return original.apply(this, args);
+                const start = performance.now();
+                try { return original.apply(this, args); }
+                finally {
+                    stageTotals[name].calls++;
+                    stageTotals[name].totalMs += performance.now() - start;
+                }
+            };
+            restoreStages.push(() => { obj[method] = original; });
+        };
         const onDraw = () => { drawn = true; };
         const onHidden = () => { if (document.hidden) invalid = true; };
         const alive = () => core.root === root && !window.APP_ERROR_OCCURED;
         root.automaticSave.update = () => {};
         document.addEventListener("visibilitychange", onHidden);
         try {
+            const pixelAlignment = verifyPixelAlignment();
             const { paths, item, setupMs } = createFixture(root, buildings);
+            if (profile) {
+                const systems = root.systemMgr.systems;
+                instrument(root.map, "drawBackground", "background");
+                instrument(systems.belt, "drawChunk", "beltSprites");
+                instrument(systems.mapResources, "drawChunk", "mapResources");
+                instrument(systems.belt, "drawBeltItems", "beltItems");
+                instrument(root.map, "drawForeground", "foreground");
+                instrument(root.map, "drawOverlay", "overview");
+                instrument(root.hud, "update", "hudUpdate");
+                instrument(root.hud, "draw", "hudWorldDraw");
+                instrument(root.hud, "drawOverlays", "hudOverlayDraw");
+                // Individual system costs are inclusive CPU timings; not GPU time.
+                for (const id of root.systemMgr.systemUpdateOrder) {
+                    instrument(systems[id], "update", "logic:" + id);
+                }
+            }
             root.signals.gameFrameStarted.add(onDraw);
             core.boundInternalTick = () => {
                 // Deterministic synthetic supply; injection uses the real belt acceptance API.
@@ -187,6 +276,11 @@ export function installWebBenchmark(core) {
                 tickRate: root.dynamicTickrate.currentTickRate,
                 frameIntervalMs: summarize(intervals), drawCpuMs: summarize(draws), logicTickMs: summarize(ticks),
                 syntheticItemsAccepted: accepted, saveMs, before, after,
+                pixelAlignment, profile,
+                stageCpu: profile ? Object.fromEntries(Object.entries(stageTotals).map(([name, value]) => [
+                    name, { ...value, msPerFrame: value.totalMs / draws.length,
+                        msPerTick: name.startsWith("logic:") ? value.totalMs / ticks.length : null }
+                ])) : null,
                 device: {
                     userAgent: navigator.userAgent, cores: navigator.hardwareConcurrency,
                     memoryHintGiB: navigator.deviceMemory ?? null, dpr: devicePixelRatio,
@@ -201,6 +295,7 @@ export function installWebBenchmark(core) {
             document.removeEventListener("visibilitychange", onHidden);
             if (alive()) {
                 root.signals.gameFrameStarted.remove(onDraw);
+                for (const restore of restoreStages) restore();
                 core.boundInternalTick = originalTick;
                 core.draw = originalDraw;
                 root.automaticSave.update = originalAutosave;

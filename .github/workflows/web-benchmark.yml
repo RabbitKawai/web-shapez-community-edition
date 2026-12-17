@@ -5,6 +5,8 @@ on:
     branches: [web-port]
     paths:
       - 'scripts/benchmark/**'
+      - 'src/js/game/components/static_map_entity.js'
+      - 'src/js/game/systems/belt.js'
       - '.github/workflows/web-benchmark.yml'
   workflow_dispatch:
     inputs:
@@ -19,6 +21,10 @@ on:
       sample_ms:
         description: Timed interval per factory in milliseconds
         default: '10000'
+        type: string
+      repeats:
+        description: Independent repetitions per factory (1-3)
+        default: '3'
         type: string
 
 permissions:
@@ -55,7 +61,8 @@ jobs:
           "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium
       - name: Measure factories
         env:
-          BENCHMARK_SIZES: ${{ inputs.sizes || '100,1000,5000' }}
+          BENCHMARK_SIZES: ${{ inputs.sizes || '100,1000,5000,10000,25000' }}
+          BENCHMARK_REPEATS: ${{ inputs.repeats || '2' }}
           BENCHMARK_CPU_THROTTLE: ${{ inputs.cpu_throttle || '1' }}
           BENCHMARK_SAMPLE_MS: ${{ inputs.sample_ms || '10000' }}
         run: |

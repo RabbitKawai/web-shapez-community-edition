@@ -257,13 +257,16 @@ export class StaticMapEntityComponent extends Component {
      * @param {Vector=} overridePosition Whether to drwa the entity at a different location
      * @param {boolean=} pixelAligned
      * Whether to round the canvas coordinates, to avoid issues with transparency between tiling images
+     * @param {{transform: DOMMatrix|null, matrices: Array<DOMMatrix>}=} pixelAlignmentCache
+     * Optional cache scoped to consecutive draws with the same canvas transform. Each draw restores it.
      */
     drawSpriteOnBoundsClipped(
         parameters,
         sprite,
         extrudePixels = 0,
         overridePosition = null,
-        pixelAligned = false
+        pixelAligned = false,
+        pixelAlignmentCache = null
     ) {
         if (!this.shouldBeDrawn(parameters) && !overridePosition) {
             return;
@@ -313,8 +316,16 @@ export class StaticMapEntityComponent extends Component {
         const cornerY = worldY + tileCenter.y - rotatedTileCenter.y;
         const offset = size.rotateFastMultipleOf90(this.rotation);
 
-        const transform = parameters.context.getTransform();
-        const matrix = new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform);
+        // A belt chunk draws consecutive sprites at the same camera transform.
+        // Reuse the exact native matrix operations and rounding, not an approximation.
+        const transform = pixelAlignmentCache
+            ? (pixelAlignmentCache.transform ??= parameters.context.getTransform())
+            : parameters.context.getTransform();
+        const rotationIndex = this.rotation / 90;
+        const matrix = pixelAlignmentCache
+            ? (pixelAlignmentCache.matrices[rotationIndex] ??=
+                new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform))
+            : new DOMMatrix().rotate(0, 0, -this.rotation).multiplySelf(transform);
         let { x: x1, y: y1 } = matrix.transformPoint(
             new DOMPoint(cornerX - extrudePixels * offset.x, cornerY - extrudePixels * offset.y)
         );

@@ -4,7 +4,7 @@ This benchmark is independent of Web port CI and production publishing. It uses 
 
 ## Run
 
-- GitHub Actions > Web performance benchmark > Run workflow > select web-port. Automatic runs after benchmark changes test 100, 1,000 and 5,000 buildings; manual runs default to all five sizes up to 25,000.
+- GitHub Actions > Web performance benchmark > Run workflow > select web-port. Automatic and manual runs cover all five sizes up to 25,000; automatic runs repeat twice, manual defaults to three repetitions.
 - Download `benchmark-results` for JSON and screenshots. Download `shapez-benchmark-site` for physical-device testing. Serve the extracted static directory via HTTP(S), preferably on a separate test origin; start a new regular game, choose size in the test panel, run, and download JSON. Start a fresh game for every measurement. Keep the tab visible and do not interact during the run.
 - For local development use a disposable git worktree, install dependencies, run `SHAPEZ_BENCHMARK_BUILD=1 node scripts/benchmark/prepare.cjs`, then `npm run gulp -- build.web.full`. Never commit the generated source modifications or upload this build to production.
 
@@ -17,3 +17,17 @@ Report fields: observed draw FPS; frame-interval percentiles; CPU time spent in 
 ## Comparison
 
 Compare the same scenario, browser version, viewport/DPR, quality and tickrate settings, and device/CPU throttle. Repeat at least three times and compare median values and p95 frame interval. Do not treat headless cloud runner measurements as N4500 performance. A CPU slowdown factor is an approximate stress test, not a hardware emulator. Target 30 FPS and p95 frame interval near/below 33.3 ms on physical Chromebook in ordinary factories, with simulation ratio near 1.0 and no sustained memory growth. No fixed FPS CI gate until physical baseline and variance are known. Long soak, mixed processing, wires, camera movement, import and crash recovery remain separate follow-up scenarios.
+
+## Baseline and first optimization
+
+The original baseline (commit 2154053, Actions run 50009077801, one unthrottled run, 10 s per size) produced:
+
+| Buildings | FPS | Frame p95 ms | Logic tick p95 ms | Simulation ratio | Save ms |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 54.67 | 27.2 | 0.1 | 0.9959 | 554.3 |
+| 1000 | 47.25 | 32.7 | 0.1 | 0.9968 | 448.8 |
+| 5000 | 48.93 | 23.7 | 0.2 | 0.9998 | 521.0 |
+
+These measurements suggest investigating rendering first; they do not identify a particular hot function or establish a hardware baseline. The first optimization reuses the original Canvas2D transform snapshot and native rotated DOMMatrix for consecutive belt sprites within one chunk. The original pixel rounding, atlas coordinates, animation frame, culling, draw order and context restoration are preserved. No cache persists across chunks or frames. A real browser canvas regression compares cached and uncached pixels under four fractional/whole camera transforms and all four rotations and checks exact transform restoration and read count. Performance gain is unverified until the new benchmark completes.
+
+The clean benchmark is repeated independently. A separate additional run at the largest selected size instruments render stages and each logic system. Profile timings include instrumentation overhead and nested calls (e.g., belt sprites and resources are included in background), so do not sum overlapping stages or compare the profile FPS to clean measurements. Results include the render CPU p95 and the pixel regression results; the profile is stored separately in report.json.

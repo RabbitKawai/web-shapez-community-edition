@@ -507,6 +507,10 @@ export class BeltSystem extends GameSystem {
                 globalConfig.itemSpacingOnBelts
         );
         const contents = chunk.containedEntitiesByLayer.regular;
+        const animationFrame = animationIndex % BELT_ANIM_COUNT;
+        // Scoped to this chunk and this context. Never carry transforms between
+        // frames, chunks, or other render passes.
+        const pixelAlignmentCache = { transform: null, matrices: [] };
 
         if (this.root.app.settings.getAllSettings().simplifiedBelts) {
             // POTATO Mode: Only show items when belt is hovered
@@ -527,7 +531,7 @@ export class BeltSystem extends GameSystem {
                     let sprite = this.beltAnimations[direction][0];
 
                     if (entity.components.Belt.assignedPath === hoveredBeltPath) {
-                        sprite = this.beltAnimations[direction][animationIndex % BELT_ANIM_COUNT];
+                        sprite = this.beltAnimations[direction][animationFrame];
                     }
 
                     // Culling happens within the static map entity component
@@ -536,7 +540,8 @@ export class BeltSystem extends GameSystem {
                         sprite,
                         0,
                         null,
-                        true
+                        true,
+                        pixelAlignmentCache
                     );
                 }
             }
@@ -545,7 +550,7 @@ export class BeltSystem extends GameSystem {
                 const entity = contents[i];
                 if (entity.components.Belt) {
                     const direction = entity.components.Belt.direction;
-                    const sprite = this.beltAnimations[direction][animationIndex % BELT_ANIM_COUNT];
+                    const sprite = this.beltAnimations[direction][animationFrame];
 
                     // Culling happens within the static map entity component
                     entity.components.StaticMapEntity.drawSpriteOnBoundsClipped(
@@ -553,7 +558,8 @@ export class BeltSystem extends GameSystem {
                         sprite,
                         0,
                         null,
-                        true
+                        true,
+                        pixelAlignmentCache
                     );
                 }
             }

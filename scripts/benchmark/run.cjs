@@ -6,6 +6,9 @@ const sizes = (process.env.BENCHMARK_SIZES || "100,1000,5000").split(",").map(Nu
 assert(sizes.length && sizes.length <= 5 && sizes.every(n => [100,1000,5000,10000,25000].includes(n)));
 const sampleMs = Number(process.env.BENCHMARK_SAMPLE_MS || 10000);
 const throttle = Number(process.env.BENCHMARK_CPU_THROTTLE || 1);
+const repeats = Number(process.env.BENCHMARK_REPEATS || 1);
+const includeProfile = process.env.BENCHMARK_PROFILE !== "0";
+assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 3);
 assert(Number.isFinite(throttle) && throttle >= 1 && throttle <= 8);
 assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
 (async () => {
@@ -15,11 +18,16 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
         browser: browser.version(), cpu: os.cpus()[0]?.model,
         runnerCores: os.cpus().length, cpuThrottle: throttle,
         environment: "headless Chromium; not a physical Chromebook",
-        results: []
+        repeats, results: [], profiles: []
     };
     await fs.mkdir("benchmark-results", { recursive: true });
     try {
-        for (const buildings of sizes) {
+        const scenarios = [];
+        for (let repeat = 1; repeat <= repeats; repeat++) {
+            for (const buildings of sizes) scenarios.push({ buildings, repeat, profile: false });
+        }
+        if (includeProfile) scenarios.push({ buildings: Math.max(...sizes), repeat: 1, profile: true });
+        for (const { buildings, repeat, profile } of scenarios) {
             const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
             try {
                 const page = await context.newPage();
@@ -37,20 +45,23 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                 await page.locator(".playButton").waitFor({ timeout: 120000 });
                 await page.locator(".playButton").click();
                 await page.waitForFunction(() => !!window.__shapezBenchmark, null, { timeout: 120000 });
-                const result = await page.evaluate(({ buildings, sampleMs }) =>
-                    window.__shapezBenchmark.run({ buildings, sampleMs }), { buildings, sampleMs });
+                const result = await page.evaluate(({ buildings, sampleMs, profile }) =>
+                    window.__shapezBenchmark.run({ buildings, sampleMs, profile, saveTest: !profile }), { buildings, sampleMs, profile });
                 assert.deepEqual(errors, []);
                 assert.equal(result.buildings, buildings);
                 assert(result.fps > 0 && result.simulationRatio > 0 && result.logicTickMs.count > 0);
                 assert.equal(result.settings.limitRenderResolution, false);
-                report.results.push(result);
+                assert(result.pixelAlignment.identicalPixels);
+                result.repeat = repeat;
+                (profile ? report.profiles : report.results).push(result);
                 await fs.writeFile("benchmark-results/report.json", JSON.stringify(report, null, 2));
-                console.log("BENCHMARK", JSON.stringify({
-                    buildings, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
-                    tickP95Ms: result.logicTickMs.p95, simulationRatio: result.simulationRatio,
-                    saveMs: result.saveMs, items: result.after.beltItems
+                console.log(profile ? "PROFILE" : "BENCHMARK", JSON.stringify({
+                    buildings, repeat, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
+                    drawP95Ms: result.drawCpuMs.p95, tickP95Ms: result.logicTickMs.p95, simulationRatio: result.simulationRatio,
+                    saveMs: result.saveMs, items: result.after.beltItems, pixelAlignment: result.pixelAlignment,
+                    ...(profile ? { stageCpu: result.stageCpu } : {})
                 }));
-                await page.screenshot({ path: "benchmark-results/factory-" + buildings + ".png" });
+                await page.screenshot({ path: "benchmark-results/factory-" + buildings + "-" + repeat + (profile ? "-profile" : "") + ".png" });
             } finally {
                 await context.close();
             }
