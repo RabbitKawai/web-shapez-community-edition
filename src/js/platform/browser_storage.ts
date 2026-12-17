@@ -88,9 +88,38 @@ function saveExternal(filename: string, contents: Uint8Array): void {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+function fileKey(id: string, filename: string): string {
+    return JSON.stringify([location.pathname.replace(/index\.html$/, ""), id, filename]);
+}
+
+// Prepare compressed bytes before opening the transaction. Both requests must
+// be queued synchronously, and a synchronous failure must also roll back.
+export async function commitBrowserSave(
+    id: string,
+    filename: string,
+    contents: Uint8Array | undefined,
+    index: Uint8Array
+): Promise<void> {
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error("Save transaction aborted"));
+        const store = tx.objectStore("files");
+        try {
+            if (contents) store.add(contents, fileKey(id, filename));
+            else store.delete(fileKey(id, filename));
+            store.put(index, fileKey(id, "savegames.bin"));
+        } catch (error) {
+            tx.abort();
+            reject(error);
+        }
+    });
+}
+
 export async function browserFsJob(id: string, job: BrowserFsJob): Promise<any> {
     const filename = job.filename ?? "";
-    const key = JSON.stringify([location.pathname.replace(/index\.html$/, ""), id, filename]);
+    const key = fileKey(id, filename);
     switch (job.type) {
         case "initialize":
             await openDatabase();

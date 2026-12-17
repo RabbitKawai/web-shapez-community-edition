@@ -1,7 +1,7 @@
 import { Application } from "@/application";
 import { Compression, DefaultCompression } from "@/core/compression";
 import { FsError } from "./fs_error";
-import { browserFsJob } from "./browser_storage";
+import { browserFsJob, commitBrowserSave } from "./browser_storage";
 
 export const STORAGE_SAVES = "saves";
 export const STORAGE_MOD_PREFIX = "mod/";
@@ -75,6 +75,16 @@ export class Storage {
         return this.compression
             .compress(contents)
             .then(contents => this.invokeFsJob({ type: "save-external", filename, contents }));
+    }
+
+    get supportsAtomicSaveChanges(): boolean {
+        return typeof ipcRenderer === "undefined";
+    }
+
+    async commitSaveChange(filename: string, index: unknown, addedSave?: unknown): Promise<void> {
+        const contents = addedSave === undefined ? undefined : await this.compression.compress(addedSave);
+        const metadata = await this.compression.compress(index);
+        await commitBrowserSave(this.id, filename, contents, metadata);
     }
 
     private invokeFsJob(data: FsJob) {

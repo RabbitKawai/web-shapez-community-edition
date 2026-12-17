@@ -676,3 +676,48 @@ const partialResourceRect = new RealRectangle(-1000.3,-490.7,76.2,52.4);
 assert(resourceDraw(partialResourceRect, true).draws.length > 0);
 assert(resourceDraw(partialResourceRect, true).calls < resourceDraw(partialResourceRect, false).calls / 2);
 console.log("PASS: resource tile range preserves visible draw order, occupancy, edge clipping and low-quality mode");
+
+// Golden trace from web-port bfe74a26. Exercise real admission, compression,
+// repeated blocked output attempts, release, speed change and final drain.
+function traceTransport(length) {
+    const hash = require("node:crypto").createHash("sha256");
+    let speed = 4;
+    let tick = 0;
+    const accepted = [];
+    const emitted = [];
+    const calls = [];
+    const path = Object.assign(Object.create(BeltPath.prototype), {
+        root: { hubGoals: { getBeltBaseSpeed: () => speed }, dynamicTickrate: { deltaSeconds: 1 / 60 } },
+        items: [], spacingToFirstItem: length, numCompressedItemsAfterFirstItem: 0,
+        boundAcceptor(item, excess) {
+            calls.push([item, excess]);
+            if (tick < 240) return false;
+            emitted.push(item);
+            return true;
+        },
+    });
+    let compressed = false;
+    for (; tick < 1200; tick++) {
+        calls.length = 0;
+        if (tick === 300) speed = 12;
+        const item = (accepted.length % 2 ? "color" : "shape") + accepted.length;
+        const added = tick > 0 && tick < 500 && path.tryAcceptItem(item);
+        if (added) accepted.push(item);
+        path.update();
+        compressed ||= path.numCompressedItemsAfterFirstItem > 0;
+        assert.equal(accepted.length, emitted.length + path.items.length);
+        const total = path.items.reduce((sum, pair) => sum + pair[0], path.spacingToFirstItem);
+        assert(Math.abs(total - length) < 1e-7);
+        hash.update(JSON.stringify([tick, added, calls, path.spacingToFirstItem,
+            path.items, path.numCompressedItemsAfterFirstItem, emitted.length]));
+    }
+    assert.deepEqual(emitted, accepted);
+    assert(accepted.length > 10);
+    if (length === 2) assert(compressed);
+    return hash.digest("hex");
+}
+assert.deepEqual([2, 24].map(traceTransport), [
+    "866c0607b0926f9b585980215d014f2af61d73deb89c2a4ab4db5fe790d1a629",
+    "13be7e33e9c5ad15a4cbec0b186c4657d9c3be8d7fc42b8340599e110922b4ab",
+]);
+console.log("PASS: deterministic belt intake, congestion, release, upgrade and drain");

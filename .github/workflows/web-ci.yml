@@ -2,7 +2,7 @@ name: Web port CI
 
 on:
   push:
-    branches: [web-port, main]
+    branches: [web-port, main, 'codex/web-port-improvements']
   pull_request:
     branches: [main]
   workflow_dispatch:

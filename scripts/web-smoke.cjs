@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+const { encode, decode } = require("@msgpack/msgpack");
+const { gzipSync, gunzipSync } = require("node:zlib");
+
 const url = "http://127.0.0.1:8080/shapez/";
 const timeout = 120000;
 
@@ -32,7 +35,7 @@ async function savedFiles(page) {
                 cursor.onsuccess = () => {
                     const item = cursor.result;
                     if (!item) return;
-                    files.push({ key: JSON.parse(item.key), bytes: item.value.byteLength });
+                    files.push({ key: JSON.parse(item.key), bytes: item.value.byteLength, data: Array.from(item.value) });
                     item.continue();
                 };
                 tx.oncomplete = () => resolve(files);
@@ -47,7 +50,7 @@ async function savedFiles(page) {
 
 (async () => {
     const browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
     const errors = [];
     const puzzleRequests = [];
@@ -87,6 +90,40 @@ async function savedFiles(page) {
         await download.saveAs(savePath);
         assert((await fs.stat(savePath)).size > 0, "Empty exported save");
         console.log("PASS: save exported");
+        const exported = decode(gunzipSync(await fs.readFile(savePath)));
+        const saves = async () => (await savedFiles(page)).filter(f => f.key[2].startsWith("savegame"));
+        const abortIndexWrite = () => page.evaluate(() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (value, key) {
+                const result = put.call(this, value, key);
+                if (JSON.parse(key)[2] === "savegames.bin") this.transaction.abort();
+                return result;
+            };
+        });
+        for (const bad of [
+            { ...exported, version: exported.version + 1 },
+            { ...exported, dump: null },
+            { ...exported, dump: { hubGoals: { level: 1 } } },
+            null,
+        ]) {
+            const before = await saves();
+            if (!bad) {
+                // Abort after the body request, when inserting the index.
+                await abortIndexWrite();
+            }
+            const opening = page.waitForEvent("filechooser");
+            await page.locator(".importButton").click();
+            await (await opening).setFiles({
+                name: "test.bin", mimeType: "application/octet-stream",
+                buffer: gzipSync(encode(bad || exported)),
+            });
+            await page.locator(".dialogInner h1.title", { hasText: /import error/i }).waitFor({ timeout: 10000 });
+            assert.deepEqual(await saves(), before, "Failed import changed IndexedDB");
+            await page.reload();
+            await page.locator(".continueButton").waitFor({ timeout });
+            assert.equal(await page.locator(".savegame").count(), 1);
+        }
+        console.log("PASS: invalid imports and transaction abort preserve existing saves");
         const oldCount = await page.locator(".savegame").count();
         const chooserPromise = page.waitForEvent("filechooser", { timeout });
         await page.locator(".importButton").click();
@@ -100,6 +137,29 @@ async function savedFiles(page) {
         assert.equal(await page.locator(".mainWrapper").getAttribute("data-columns"), "1");
         assert.deepEqual(puzzleRequests, [], "Web edition must not load puzzle API or music");
         console.log("PASS: web edition has no Puzzle DLC entry point or puzzle requests");
+
+        await page.reload();
+        await page.locator(".savegame .deleteGame").first().waitFor();
+        const imported = await saves();
+        assert.equal(imported.length, 3);
+        for (const abort of [true, false]) {
+            if (abort) await abortIndexWrite();
+            await page.locator(".savegame .deleteGame").first().click();
+            await page.locator(".dialogInner button.bad:not(.timedButton)").click();
+            if (abort) {
+                await page.locator(".dialogInner h1.title", { hasText: "Failed to delete" }).waitFor();
+                assert.deepEqual(await saves(), imported);
+            } else {
+                await page.waitForFunction(() => document.querySelectorAll(".savegame").length === 1);
+            }
+            await page.reload();
+            await page.locator(".continueButton").waitFor();
+            assert.equal(await page.locator(".savegame").count(), abort ? 2 : 1);
+        }
+        assert.equal((await saves()).length, 2);
+        await gameStart(page, ".continueButton");
+        await page.goto(url);
+        console.log("PASS: aborted deletion preserves both files, retry removes only the import");
 
         const failureContext = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 720 } });
         try {

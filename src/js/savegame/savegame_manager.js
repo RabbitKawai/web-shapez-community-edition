@@ -6,6 +6,7 @@ import { globalConfig } from "../core/config";
 import { ExplainedResult } from "../core/explained_result";
 import { Logger } from "../core/logging";
 import { ReadWriteProxy } from "../core/read_write_proxy";
+import { SavegameSerializer } from "./savegame_serializer";
 import { Savegame } from "./savegame";
 const logger = new Logger("savegame_manager");
 
@@ -104,6 +105,11 @@ export class SavegameManager extends ReadWriteProxy {
             metaDataRef: game,
         });
 
+        if (this.storage.supportsAtomicSaveChanges) {
+            const remaining = this.currentData.savegames.filter(entry => entry.internalId !== handle.internalId);
+            return this.commitChange(handle, remaining);
+        }
+
         return handle
             .deleteAsync()
             .catch(err => {
@@ -166,7 +172,35 @@ export class SavegameManager extends ReadWriteProxy {
      * Attempts to import a savegame
      * @param {object} data
      */
-    importSavegame(data) {
+    async importSavegame(data) {
+        if (this.storage.supportsAtomicSaveChanges) {
+            const games = this.currentData.savegames;
+            if (games.length >= 30) throw new Error("Save limit reached (30)");
+            const internalId = this.generateInternalId();
+            const metadata = {
+                internalId, lastUpdate: Date.now(), version: Savegame.getCurrentVersion(),
+                level: data?.dump?.hubGoals?.level, name: null,
+            };
+            const candidate = new Savegame(this.app, { internalId, metaDataRef: metadata });
+            if (!data || candidate.migrate(data).isBad()) throw new Error("Unsupported save version");
+            const dump = data.dump;
+            // The CE schema accepts any object, including an empty new-game placeholder.
+            if (
+                !Number.isInteger(metadata.level) ||
+                !Array.isArray(data.mods) ||
+                !Array.isArray(dump.entities) || !dump.entities.length ||
+                !Array.isArray(dump.beltPaths) ||
+                !["camera", "time", "map", "entityMgr", "gameMode"].every(key =>
+                    dump[key] && typeof dump[key] === "object" && !Array.isArray(dump[key])
+                ) ||
+                candidate.verify(data).isBad() ||
+                new SavegameSerializer().verifyLogicalErrors(dump).isBad()
+            ) {
+                throw new Error("Invalid save data");
+            }
+            return this.commitChange(candidate, [metadata, ...games], data);
+        }
+
         const savegame = this.createNewSavegame();
 
         const migrationResult = savegame.migrate(data);
@@ -181,6 +215,18 @@ export class SavegameManager extends ReadWriteProxy {
         }
 
         return savegame.writeSavegameAndMetadata().then(() => this.updateAfterSavegamesChanged());
+    }
+
+    async commitChange(game, savegames, addedSave = undefined) {
+        if (this.changePending) throw new Error("Save operation in progress");
+        this.changePending = true;
+        try {
+            const index = { ...this.currentData, savegames };
+            await this.storage.commitSaveChange(game.filename, index, addedSave);
+            this.currentData = index;
+        } finally {
+            this.changePending = false;
+        }
     }
 
     /**
