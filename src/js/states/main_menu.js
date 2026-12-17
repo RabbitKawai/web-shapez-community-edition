@@ -13,6 +13,7 @@ import {
 import { HUDModalDialogs } from "../game/hud/parts/modal_dialogs";
 import { MODS } from "../mods/modloader";
 import { Savegame } from "../savegame/savegame";
+import { openCloudSaves } from "../anaxi/shapez_adapter";
 import { T } from "../translations";
 
 /**
@@ -278,6 +279,13 @@ export class MainMenuState extends GameState {
         );
 
         buttonContainer.appendChild(outerDiv);
+
+        if (location.origin === "https://shapez.anaxi.workers.dev") {
+            this.trackClicks(
+                makeButton(buttonContainer, ["styledButton"], "Anaxi Cloud Save"),
+                () => openCloudSaves(this)
+            );
+        }
     }
 
     onPuzzleModeButtonClicked(force = false) {
