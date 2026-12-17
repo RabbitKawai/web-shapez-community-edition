@@ -376,17 +376,17 @@ stubs["../../core/config"] = { globalConfig: config };
 stubs["../../core/vector"] = { Vector: RotationVec };
 stubs["../component"] = { Component: class {} };
 const { StaticMapEntityComponent } = load("src/js/game/components/static_map_entity.js");
-function alignedDraws(cached, transformValues) {
+function alignedDraws(cached, transformValues, batch = false, mixed = true) {
     const originalTransform = new TestMatrix(transformValues);
-    const cache = cached ? { transform: null, matrices: [] } : null;
+    const cache = cached ? { transform: null, matrices: [], batch, activeRotation: null } : null;
     const result = [];
-    let reads = 0;
+    let reads = 0, rotations = 0, restores = 0;
     let currentTransform = originalTransform;
     const ctx = {
         getTransform() { reads++; return currentTransform; },
         resetTransform() { currentTransform = null; },
-        rotate(angle) { assert.equal(currentTransform, null); currentTransform = angle; },
-        setTransform(matrix) { currentTransform = matrix; }
+        rotate(angle) { assert.equal(currentTransform, null); currentTransform = angle; rotations++; },
+        setTransform(matrix) { currentTransform = matrix; restores++; }
     };
     const params = { context: ctx, visibleRect: { containsRect4Params: () => true } };
     const sprite = {
@@ -398,12 +398,14 @@ function alignedDraws(cached, transformValues) {
     for (let i = 0; i < 32; i++) {
         const comp = Object.create(StaticMapEntityComponent.prototype);
         comp.origin = new RotationVec(i % 8 - 4, Math.floor(i / 8) - 2);
-        comp.rotation = i % 4 * 90;
+        comp.rotation = (mixed ? i % 4 : Math.floor(i / 8)) * 90;
         comp.getTileSize = () => new RotationVec(1, 1);
         comp.drawSpriteOnBoundsClipped(params, sprite, 0, null, true, cache);
-        assert.equal(currentTransform, originalTransform);
+        if (!batch) assert.equal(currentTransform, originalTransform);
     }
-    return { result, reads, matrices: matrixCreations - before };
+    if (cache?.activeRotation != null) ctx.setTransform(cache.transform);
+    assert.equal(currentTransform, originalTransform);
+    return { result, reads, matrices: matrixCreations - before, rotations, restores };
 }
 for (const transform of [[1,0,0,1,0,0], [1.37,0,0,1.37,108.25,113.75], [2.25,0,0,2.25,128.5,134.5]]) {
     const uncached = alignedDraws(false, transform);
@@ -413,5 +415,16 @@ for (const transform of [[1,0,0,1,0,0], [1.37,0,0,1.37,108.25,113.75], [2.25,0,0
     assert.equal(cached.reads, 1);
     assert.equal(uncached.matrices, 64);
     assert.equal(cached.matrices, 8);
+    for (const mixed of [true, false]) {
+        const reference = alignedDraws(true, transform, false, mixed);
+        const batched = alignedDraws(true, transform, true, mixed);
+        assert.deepEqual(batched.result, reference.result);
+        assert.equal(batched.reads, 1);
+        assert.equal(batched.rotations, mixed ? 32 : 4);
+        assert.equal(batched.restores, 1);
+        assert.equal(reference.restores, 32);
+    }
 }
 console.log("PASS: pixel-aligned belt sprite transform cache preserves draw coordinates, order and transform restoration");
+
+console.log("PASS: batched belt draws preserve order and rounded coordinates for mixed and identical rotations");

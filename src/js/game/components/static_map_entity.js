@@ -257,8 +257,10 @@ export class StaticMapEntityComponent extends Component {
      * @param {Vector=} overridePosition Whether to drwa the entity at a different location
      * @param {boolean=} pixelAligned
      * Whether to round the canvas coordinates, to avoid issues with transparency between tiling images
-     * @param {{transform: DOMMatrix|null, matrices: Array<DOMMatrix>}=} pixelAlignmentCache
-     * Optional cache scoped to consecutive draws with the same canvas transform. Each draw restores it.
+     * @param {{transform: DOMMatrix|null, matrices: Array<DOMMatrix>, batch?: boolean, activeRotation?: number|null}=} pixelAlignmentCache
+     * Optional cache scoped to consecutive draws with the same canvas transform.
+     * In batch mode the caller MUST restore the original transform in a finally block.
+     * Only use batch mode with sprites that do not mutate the context transform.
      */
     drawSpriteOnBoundsClipped(
         parameters,
@@ -353,9 +355,20 @@ export class StaticMapEntityComponent extends Component {
             return;
         }
 
-        parameters.context.resetTransform();
-        parameters.context.rotate(Math.radians(this.rotation));
-        sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
-        parameters.context.setTransform(transform);
+        if (pixelAlignmentCache?.batch) {
+            // Keep the previous sprite's rotation if it is identical. Draw order,
+            // native rotation, rounded coordinates and atlas sampling are unchanged.
+            if (pixelAlignmentCache.activeRotation !== this.rotation) {
+                pixelAlignmentCache.activeRotation = this.rotation;
+                parameters.context.resetTransform();
+                parameters.context.rotate(Math.radians(this.rotation));
+            }
+            sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
+        } else {
+            parameters.context.resetTransform();
+            parameters.context.rotate(Math.radians(this.rotation));
+            sprite.drawCached(parameters, x1, y1, x2 - x1, y2 - y1, false);
+            parameters.context.setTransform(transform);
+        }
     }
 }

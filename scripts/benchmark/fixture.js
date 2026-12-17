@@ -5,6 +5,8 @@ import { gMetaBuildingRegistry } from "../core/global_registries";
 import { Vector } from "../core/vector";
 import { Rectangle } from "../core/rectangle";
 import { StaticMapEntityComponent } from "./components/static_map_entity";
+import { Loader } from "../core/loader";
+import { ORIGINAL_SPRITE_SCALE } from "../core/sprites";
 import { MetaBeltBuilding } from "./buildings/belt";
 import { MetaTrashBuilding } from "./buildings/trash";
 import { defaultBuildingVariant } from "./meta_building";
@@ -100,52 +102,67 @@ function verifyPixelAlignment() {
         [2.25, 0, 0, 2.25, 128.5, 134.5],
         [0.73, 0, 0, 0.73, 110.4, 102.9],
     ];
-    let uncachedReads = 0, cachedReads = 0;
-    const render = (transform, cached) => {
+    const counts = { uncached: { reads: 0, rotations: 0, restores: 0 },
+        cached: { reads: 0, rotations: 0, restores: 0 },
+        batched: { reads: 0, rotations: 0, restores: 0 } };
+    const render = (transform, mode, mixed) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 256;
         const ctx = canvas.getContext("2d");
         ctx.setTransform(...transform);
         const originalGetTransform = ctx.getTransform.bind(ctx);
-        // Canvas implementations may store the supplied transform at different
-        // precision. Compare to the actual initial matrix, not the input literals.
         const initial = originalGetTransform();
         const initialValues = [initial.a, initial.b, initial.c, initial.d, initial.e, initial.f];
-        ctx.getTransform = () => {
-            if (cached) cachedReads++;
-            else uncachedReads++;
-            return originalGetTransform();
+        const originalRotate = ctx.rotate.bind(ctx);
+        const originalSet = ctx.setTransform.bind(ctx);
+        ctx.getTransform = () => { counts[mode].reads++; return originalGetTransform(); };
+        ctx.rotate = angle => { counts[mode].rotations++; return originalRotate(angle); };
+        ctx.setTransform = (...args) => { counts[mode].restores++; return originalSet(...args); };
+        const params = { context: ctx, visibleRect: new Rectangle(-1000, -1000, 2000, 2000),
+            desiredAtlasScale: ORIGINAL_SPRITE_SCALE };
+        const cache = mode === "uncached" ? null : {
+            transform: null, matrices: [], batch: mode === "batched", activeRotation: null
         };
-        const params = { context: ctx, visibleRect: new Rectangle(-1000, -1000, 2000, 2000) };
-        const cache = cached ? { transform: null, matrices: [] } : null;
-        const sprite = {
-            drawCached(p, x, y, w, h) {
-                p.context.fillStyle = "#b57331";
-                p.context.fillRect(x, y, w, h);
-                p.context.fillStyle = "#216ab4";
-                p.context.fillRect(x + w / 4, y + h / 5, w / 3, h / 2);
+        // Real atlas sprite (including transparent/curved portions).
+        const sprites = ["forward", "left", "right"].map(dir => Loader.getSprite("sprites/belt/built/" + dir + "_0.png"));
+        try {
+            for (let i = 0; i < 16; i++) {
+                const component = Object.create(StaticMapEntityComponent.prototype);
+                component.origin = new Vector(i % 4 - 2, Math.floor(i / 4) - 2);
+                component.rotation = (mixed ? i % 4 : Math.floor(i / 4)) * 90;
+                component.getTileSize = () => new Vector(1, 1);
+                component.drawSpriteOnBoundsClipped(params, sprites[i % 3], 0, null, true, cache);
+                if (mode !== "batched") {
+                    const actual = originalGetTransform();
+                    requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === initialValues[j]),
+                        "Pixel-aligned draw did not restore canvas transform");
+                }
             }
-        };
-        for (let i = 0; i < 16; i++) {
-            const component = Object.create(StaticMapEntityComponent.prototype);
-            component.origin = new Vector(i % 4 - 2, Math.floor(i / 4) - 2);
-            component.rotation = i % 4 * 90;
-            component.getTileSize = () => new Vector(1, 1);
-            component.drawSpriteOnBoundsClipped(params, sprite, 0, null, true, cache);
-            const actual = originalGetTransform();
-            requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === initialValues[j]),
-                "Pixel-aligned draw did not restore canvas transform");
+        } finally {
+            if (cache?.activeRotation != null) ctx.setTransform(cache.transform);
         }
+        const actual = originalGetTransform();
+        requireTest([actual.a, actual.b, actual.c, actual.d, actual.e, actual.f].every((v, j) => v === initialValues[j]),
+            "Batched draw did not restore canvas transform");
         return ctx.getImageData(0, 0, 256, 256).data;
     };
     for (const transform of matrices) {
-        const oldPixels = render(transform, false);
-        const newPixels = render(transform, true);
-        requireTest(oldPixels.every((value, index) => value === newPixels[index]), "Pixel alignment changed");
+        for (const mixed of [false, true]) {
+            const oldPixels = render(transform, "uncached", mixed);
+            requireTest(oldPixels.some(value => value !== 0), "Pixel test drew no visible sprite");
+            for (const mode of ["cached", "batched"]) {
+                const newPixels = render(transform, mode, mixed);
+                requireTest(oldPixels.every((value, index) => value === newPixels[index]), "Pixel alignment changed: " + mode);
+            }
+        }
     }
-    requireTest(cachedReads === matrices.length && uncachedReads === matrices.length * 16,
+    requireTest(counts.cached.reads === 8 && counts.uncached.reads === 128 && counts.batched.reads === 8,
         "Transform cache did not eliminate repeated native reads");
-    return { cases: matrices.length * 16, uncachedReads, cachedReads, identicalPixels: true };
+    requireTest(counts.batched.rotations === 80 && counts.batched.restores === 8 &&
+        counts.cached.rotations === 128 && counts.cached.restores === 128,
+        "Unexpected batch transform count");
+    return { cases: 128, uncachedReads: counts.uncached.reads, cachedReads: counts.cached.reads,
+        transformCounts: counts, identicalPixels: true };
 }
 
 export function installWebBenchmark(core) {
@@ -172,9 +189,10 @@ export function installWebBenchmark(core) {
     panel.append(label, select, runButton, status);
     document.body.appendChild(panel);
 
-    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false } = {}) {
+    async function run({ buildings = 1000, warmupMs = 3000, sampleMs = 10000, saveTest = true, profile = false, variant = "batched" } = {}) {
         requireTest(!used, "Create a fresh game for each benchmark.");
         requireTest(SIZES.includes(buildings), "Unsupported factory size");
+        requireTest(variant === "batched" || variant === "unbatched", "Unsupported render variant");
         requireTest(Number.isFinite(warmupMs) && warmupMs >= 1000 && warmupMs <= 60000, "Invalid warmup");
         requireTest(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 3600000, "Invalid sample duration");
         requireTest(!document.hidden && !root.hud.shouldPauseGame(), "Keep game visible and unpaused.");
@@ -186,6 +204,7 @@ export function installWebBenchmark(core) {
         const originalAutosave = root.automaticSave.update;
         const originalTick = core.boundInternalTick;
         const originalDraw = core.draw;
+        const originalAlignedDraw = StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped;
         let measuring = false, drawn = false, lastFrame = null, invalid = false;
         let accepted = 0;
         const ticks = [], draws = [], intervals = [];
@@ -213,6 +232,14 @@ export function installWebBenchmark(core) {
         document.addEventListener("visibilitychange", onHidden);
         try {
             const pixelAlignment = verifyPixelAlignment();
+            // Benchmark-only switch: compare exactly the preceding production
+            // implementation (matrix cache, per-sprite restore) with batching.
+            if (variant === "unbatched") {
+                StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped = function (...args) {
+                    if (args[5]) args[5].batch = false;
+                    return originalAlignedDraw.apply(this, args);
+                };
+            }
             const { paths, item, setupMs } = createFixture(root, buildings);
             if (profile) {
                 const systems = root.systemMgr.systems;
@@ -280,7 +307,7 @@ export function installWebBenchmark(core) {
                 tickRate: root.dynamicTickrate.currentTickRate,
                 frameIntervalMs: summarize(intervals), drawCpuMs: summarize(draws), logicTickMs: summarize(ticks),
                 syntheticItemsAccepted: accepted, saveMs, before, after,
-                pixelAlignment, profile,
+                pixelAlignment, profile, variant,
                 stageCpu: profile ? Object.fromEntries(Object.entries(stageTotals).map(([name, value]) => [
                     name, { ...value, msPerFrame: value.totalMs / draws.length,
                         msPerTick: name.startsWith("logic:") ? value.totalMs / ticks.length : null }
@@ -296,6 +323,7 @@ export function installWebBenchmark(core) {
             };
         } finally {
             measuring = false;
+            StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped = originalAlignedDraw;
             document.removeEventListener("visibilitychange", onHidden);
             if (alive()) {
                 root.signals.gameFrameStarted.remove(onDraw);

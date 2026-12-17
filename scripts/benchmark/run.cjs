@@ -18,7 +18,7 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
         browser: browser.version(), cpu: os.cpus()[0]?.model,
         runnerCores: os.cpus().length, cpuThrottle: throttle,
         environment: "headless Chromium; not a physical Chromebook",
-        repeats, results: [], profiles: []
+        repeats, results: [], profiles: [], comparisons: []
     };
     await fs.mkdir("benchmark-results", { recursive: true });
     try {
@@ -26,8 +26,19 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
         for (let repeat = 1; repeat <= repeats; repeat++) {
             for (const buildings of sizes) scenarios.push({ buildings, repeat, profile: false });
         }
-        if (includeProfile) scenarios.push({ buildings: Math.max(...sizes), repeat: 1, profile: true });
-        for (const { buildings, repeat, profile } of scenarios) {
+        if (includeProfile) {
+            const largest = Math.max(...sizes);
+            // Same runner/browser/fixture, alternating ordering. Stress tests
+            // separately use 4x slowdown (not an N4500 emulator).
+            for (const cpuThrottle of [...new Set([throttle, 4])]) {
+                for (let repeat = 1; repeat <= 2; repeat++) {
+                    for (const variant of repeat === 1 ? ["unbatched", "batched"] : ["batched", "unbatched"]) {
+                        scenarios.push({ buildings: largest, repeat, profile: true, variant, cpuThrottle, comparison: true });
+                    }
+                }
+            }
+        }
+        for (const { buildings, repeat, profile, variant = "batched", cpuThrottle = throttle, comparison = false } of scenarios) {
             const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
             try {
                 const page = await context.newPage();
@@ -37,31 +48,32 @@ assert(Number.isFinite(sampleMs) && sampleMs >= 2000 && sampleMs <= 60000);
                     Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 2 });
                     Object.defineProperty(navigator, "deviceMemory", { get: () => 4 });
                 });
-                if (throttle !== 1) {
+                if (cpuThrottle !== 1) {
                     const session = await context.newCDPSession(page);
-                    await session.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+                    await session.send("Emulation.setCPUThrottlingRate", { rate: cpuThrottle });
                 }
                 await page.goto("http://127.0.0.1:8080/shapez/");
                 await page.locator(".playButton").waitFor({ timeout: 120000 });
                 await page.locator(".playButton").click();
                 await page.waitForFunction(() => !!window.__shapezBenchmark, null, { timeout: 120000 });
-                const result = await page.evaluate(({ buildings, sampleMs, profile }) =>
-                    window.__shapezBenchmark.run({ buildings, sampleMs, profile, saveTest: !profile }), { buildings, sampleMs, profile });
+                const result = await page.evaluate(({ buildings, sampleMs, profile, variant }) =>
+                    window.__shapezBenchmark.run({ buildings, sampleMs, profile, variant, saveTest: !profile }), { buildings, sampleMs, profile, variant });
                 assert.deepEqual(errors, []);
                 assert.equal(result.buildings, buildings);
                 assert(result.fps > 0 && result.simulationRatio > 0 && result.logicTickMs.count > 0);
                 assert.equal(result.settings.limitRenderResolution, false);
                 assert(result.pixelAlignment.identicalPixels);
                 result.repeat = repeat;
-                (profile ? report.profiles : report.results).push(result);
+                result.cpuThrottle = cpuThrottle;
+                (comparison ? report.comparisons : profile ? report.profiles : report.results).push(result);
                 await fs.writeFile("benchmark-results/report.json", JSON.stringify(report, null, 2));
-                console.log(profile ? "PROFILE" : "BENCHMARK", JSON.stringify({
-                    buildings, repeat, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
+                console.log(comparison ? "COMPARISON" : profile ? "PROFILE" : "BENCHMARK", JSON.stringify({
+                    buildings, repeat, variant, cpuThrottle, fps: result.fps, frameP95Ms: result.frameIntervalMs.p95,
                     drawP95Ms: result.drawCpuMs.p95, tickP95Ms: result.logicTickMs.p95, simulationRatio: result.simulationRatio,
                     saveMs: result.saveMs, items: result.after.beltItems, pixelAlignment: result.pixelAlignment,
                     ...(profile ? { stageCpu: result.stageCpu } : {})
                 }));
-                await page.screenshot({ path: "benchmark-results/factory-" + buildings + "-" + repeat + (profile ? "-profile" : "") + ".png" });
+                await page.screenshot({ path: "benchmark-results/factory-" + buildings + "-" + repeat + (comparison ? "-ab-" + cpuThrottle + "-" + variant : profile ? "-profile" : "") + ".png" });
             } finally {
                 await context.close();
             }
