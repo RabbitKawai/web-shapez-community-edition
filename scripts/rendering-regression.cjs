@@ -428,3 +428,51 @@ for (const transform of [[1,0,0,1,0,0], [1.37,0,0,1.37,108.25,113.75], [2.25,0,0
 console.log("PASS: pixel-aligned belt sprite transform cache preserves draw coordinates, order and transform restoration");
 
 console.log("PASS: batched belt draws preserve order and rounded coordinates for mixed and identical rotations");
+
+
+// Exercise the actual chunk renderer, not just the component helper. Its finally
+// block must restore the camera matrix even if an atlas draw unexpectedly throws.
+stubs["../game_system"] = { GameSystem: class {} };
+const { BeltSystem } = load("src/js/game/systems/belt.js");
+for (const simplifiedBelts of [false, true]) {
+    for (const fail of [false, true]) {
+        const originalTransform = new TestMatrix([1.37, 0, 0, 1.37, 108.25, 113.75]);
+        let active = originalTransform;
+        let reads = 0, restores = 0, draws = 0;
+        const ctx = {
+            getTransform() { reads++; return active; },
+            resetTransform() { active = null; },
+            rotate(angle) { active = angle; },
+            setTransform(matrix) { restores++; active = matrix; }
+        };
+        const sprite = {
+            drawCached() {
+                draws++;
+                if (fail && draws === 2) throw new Error("test atlas error");
+            }
+        };
+        const system = Object.create(BeltSystem.prototype);
+        system.root = {
+            hubGoals: { getBeltBaseSpeed: () => 1 },
+            time: { realtimeNow: () => 1 },
+            app: { settings: { getAllSettings: () => ({ simplifiedBelts }) }, mousePosition: null }
+        };
+        system.beltAnimations = { top: Array(14).fill(sprite) };
+        const entities = Array.from({ length: 4 }, (_, i) => {
+            const component = Object.create(StaticMapEntityComponent.prototype);
+            component.origin = new RotationVec(i, 0);
+            component.rotation = 90;
+            component.getTileSize = () => new RotationVec(1, 1);
+            return { components: { Belt: { direction: "top", assignedPath: {} }, StaticMapEntity: component } };
+        });
+        const params = { context: ctx, visibleRect: { containsRect4Params: () => true } };
+        const chunk = { containedEntitiesByLayer: { regular: entities } };
+        if (fail) assert.throws(() => system.drawChunk(params, chunk), /test atlas error/);
+        else system.drawChunk(params, chunk);
+        assert.equal(active, originalTransform);
+        assert.equal(reads, 1);
+        assert.equal(restores, 1);
+        assert.equal(draws, fail ? 2 : 4);
+    }
+}
+console.log("PASS: actual belt chunk restores canvas transform on success and exceptions in both quality modes");

@@ -234,9 +234,10 @@ export function installWebBenchmark(core) {
             const pixelAlignment = verifyPixelAlignment();
             // Benchmark-only switch: compare exactly the preceding production
             // implementation (matrix cache, per-sprite restore) with batching.
-            if (variant === "unbatched") {
+            if (profile) {
+                // Both compared variants pay the same instrumentation/wrapper cost.
                 StaticMapEntityComponent.prototype.drawSpriteOnBoundsClipped = function (...args) {
-                    if (args[5]) args[5].batch = false;
+                    if (args[5]) args[5].batch = variant === "batched";
                     return originalAlignedDraw.apply(this, args);
                 };
             }
