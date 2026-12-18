@@ -14,6 +14,7 @@ import {
 import { HUDModalDialogs } from "../game/hud/parts/modal_dialogs";
 import { MODS } from "../mods/modloader";
 import { Savegame } from "../savegame/savegame";
+import { openCloudSaves } from "../anaxi/shapez_adapter";
 import { T } from "../translations";
 
 /**
@@ -282,6 +283,13 @@ export class MainMenuState extends GameState {
         );
 
         buttonContainer.appendChild(outerDiv);
+
+        if (["https://shapez.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"].includes(location.origin)) {
+            this.trackClicks(
+                makeButton(buttonContainer, ["styledButton"], "Anaxi Cloud Save"),
+                () => openCloudSaves(this)
+            );
+        }
     }
 
     onPuzzleModeButtonClicked(force = false) {
@@ -394,12 +402,10 @@ export class MainMenuState extends GameState {
                         : T.mainMenu.savegameLevelUnknown
                 );
 
-                const name = makeDiv(
-                    elem,
-                    null,
-                    ["name"],
-                    "<span>" + (games[i].name ? games[i].name : T.mainMenu.savegameUnnamed) + "</span>"
-                );
+                const name = makeDiv(elem, null, ["name"]);
+                const nameText = document.createElement("span");
+                nameText.textContent = games[i].name || T.mainMenu.savegameUnnamed;
+                name.appendChild(nameText);
 
                 const deleteButton = document.createElement("button");
                 deleteButton.classList.add("styledButton", "deleteGame");
