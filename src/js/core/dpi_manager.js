@@ -35,8 +35,7 @@ export function smoothenDpi(dpi) {
  * Prepares a context for hihg dpi rendering
  * @param {CanvasRenderingContext2D} context
  */
-export function prepareHighDPIContext(context, smooth = true) {
-    const dpi = getDeviceDPI();
+export function prepareHighDPIContext(context, smooth = true, dpi = getDeviceDPI()) {
     context.scale(dpi, dpi);
 
     if (smooth) {
@@ -53,22 +52,23 @@ export function prepareHighDPIContext(context, smooth = true) {
  * @param {number} w
  * @param {number} h
  */
-export function resizeHighDPICanvas(canvas, w, h, smooth = true) {
-    const dpi = getDeviceDPI();
+export function resizeHighDPICanvas(canvas, w, h, smooth = true, dpi = getDeviceDPI()) {
 
     const wNumber = Math.floor(w);
     const hNumber = Math.floor(h);
 
-    const targetW = Math.floor(wNumber * dpi);
-    const targetH = Math.floor(hNumber * dpi);
+    const targetW = Math.max(1, Math.floor(wNumber * dpi));
+    const targetH = Math.max(1, Math.floor(hNumber * dpi));
 
-    if (targetW !== canvas.width || targetH !== canvas.height) {
+    if (targetW !== canvas.width || targetH !== canvas.height || canvas.style.width !== wNumber + "px" || canvas.style.height !== hNumber + "px") {
         // console.log("Resize Canvas from", canvas.width, canvas.height, "to", targetW, targetH)
         canvas.width = targetW;
         canvas.height = targetH;
         canvas.style.width = wNumber + "px";
         canvas.style.height = hNumber + "px";
-        prepareHighDPIContext(canvas.getContext("2d"), smooth);
+        const context = canvas.getContext("2d");
+        prepareHighDPIContext(context, smooth, 1);
+        context.setTransform(targetW / Math.max(1, wNumber), 0, 0, targetH / Math.max(1, hNumber), 0, 0);
     }
 }
 

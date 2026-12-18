@@ -194,7 +194,7 @@ export class HUDBlueprintPlacer extends BaseHUDPart {
      */
     draw(parameters) {
         const blueprint = this.currentBlueprint.get();
-        if (!blueprint) {
+        if (!blueprint || (this.root.camera.lastInputWasTouch && this.root.camera.touchPlacementSelection !== blueprint)) {
             return;
         }
         const mousePosition = this.root.app.mousePosition;

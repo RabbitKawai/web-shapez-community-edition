@@ -1,3 +1,4 @@
+import { encode, decode } from "@msgpack/msgpack";
 import { Savegame } from "../savegame/savegame";
 import * as cloud from "./client";
 
@@ -16,6 +17,13 @@ export function openCloudSaves(state) {
     dialog.append(title, status, controls);
     document.body.appendChild(dialog);
     let busy = false;
+    let loginAbort = null;
+    const cancelLogin = document.createElement("button");
+    cancelLogin.type = "button";
+    cancelLogin.textContent = "Cancel sign-in";
+    cancelLogin.hidden = true;
+    cancelLogin.addEventListener("click", () => { if (loginAbort) loginAbort.abort(); });
+    dialog.appendChild(cancelLogin);
     dialog.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
 
@@ -66,8 +74,16 @@ export function openCloudSaves(state) {
         status.textContent = message || (cloud.isSignedIn() ? "Signed in. Backups are opt-in." : "Local saves are unchanged.");
         if (!cloud.isSignedIn()) {
             button("Sign in with Google", async () => {
-                await cloud.signIn();
-                await render();
+                loginAbort = new AbortController();
+                cancelLogin.hidden = false;
+                status.textContent = "Complete Google sign-in in the new window.";
+                try {
+                    await cloud.signIn(loginAbort.signal);
+                    await render();
+                } finally {
+                    loginAbort = null;
+                    cancelLogin.hidden = true;
+                }
             });
         } else {
             button("Sign out", async () => {
@@ -84,7 +100,9 @@ export function openCloudSaves(state) {
                     if (!game) throw new Error("Local save not found.");
                     const data = await game.readAsync();
                     if (!data.dump) throw new Error("Empty saves cannot be uploaded.");
-                    await cloud.uploadBackup(GAME, slot.value, data);
+                    const name = local.find(s => s.internalId === slot.value)?.name || null;
+                    const payload = encode({ format: 1, data, name });
+                    await cloud.uploadBackup(GAME, slot.value, payload);
                     await render("Cloud backup created.");
                 });
             }
@@ -97,15 +115,12 @@ export function openCloudSaves(state) {
                     })));
                     button("Restore as new local save", async () => {
                         if (manager.getSavegamesMetaData().length >= 30) throw new Error("No free local save slot.");
-                        const data = await cloud.downloadBackup(GAME, remote.value);
-                        const validator = new Savegame(state.app, {
-                            internalId: "anaxi-validation",
-                            metaDataRef: { internalId: "anaxi-validation", lastUpdate: 0, version: 0, level: 0, name: null }
-                        });
-                        if (!data || !data.dump || !validator.internalVerifyEntry(data).result) {
-                            throw new Error("Incompatible or invalid save.");
+                        const payload = await cloud.downloadBackup(GAME, remote.value);
+                        const backup = payload instanceof Uint8Array ? decode(payload) : { format: 1, data: payload, name: null };
+                        if (!backup || backup.format !== 1 || !backup.data || !backup.data.dump) {
+                            throw new Error("Unsupported or invalid save.");
                         }
-                        await manager.importSavegame(data);
+                        await restoreNewSlot(state.app, manager, backup);
                         state.renderMainMenu();
                         state.renderSavegames();
                         await render("Restored to a new local slot.");
@@ -124,4 +139,35 @@ export function openCloudSaves(state) {
     }
     dialog.showModal();
     run(() => render());
+}
+
+// A restore never uses the manager's automatic prune path. Persist only a new file,
+// then commit its metadata; on failure remove only the new file and entry.
+export async function restoreNewSlot(app, manager, backup) {
+    const entries = manager.getSavegamesMetaData();
+    if (entries.length >= 30) throw new Error("No free local save slot.");
+    const id = manager.generateInternalId();
+    const data = backup.data;
+    const meta = { internalId: id, lastUpdate: Date.now(), version: Savegame.getCurrentVersion(),
+        level: 0, name: typeof backup.name === "string" ? backup.name.slice(0, 120) : null };
+    const game = new Savegame(app, { internalId: id, metaDataRef: meta });
+    if (!data || !data.dump || !game.internalVerifyEntry(data).result) throw new Error("Incompatible or invalid save.");
+    game.currentData = data;
+    const level = game.hasGameDump() ? data.dump.hubGoals.level : 0;
+    meta.level = Number.isSafeInteger(level) && level >= 0 ? level : 0;
+    try {
+        await game.writeAsync();
+        if (entries.length >= 30) throw new Error("No free local save slot.");
+        entries.unshift(meta);
+        await manager.writeAsync();
+    } catch (error) {
+        const index = entries.indexOf(meta);
+        if (index !== -1) {
+            entries.splice(index, 1);
+            // Never delete payload until the metadata rollback has persisted.
+            try { await manager.writeAsync(); } catch (_) { throw new Error("Restore failed while updating local metadata. Reload before retrying."); }
+        }
+        try { await game.deleteAsync(); } catch (_) {}
+        throw error;
+    }
 }

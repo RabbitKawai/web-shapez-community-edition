@@ -35,3 +35,15 @@ CREATE TABLE IF NOT EXISTS backup_chunks (
     payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 524288),
     PRIMARY KEY (backup_id, chunk_index)
 );
+
+
+-- One-time proof-bound login handoffs. No session bearer is stored here.
+CREATE TABLE IF NOT EXISTS auth_handoffs (
+    proof_hash TEXT PRIMARY KEY,
+    state_hash TEXT NOT NULL UNIQUE,
+    origin TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    user_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+    canceled INTEGER NOT NULL DEFAULT 0 CHECK(canceled IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS auth_handoffs_expiry ON auth_handoffs(expires_at);

@@ -44,6 +44,9 @@ mainMenu:
         warningPuzzleDLC: 퍼즐 DLC는 모드와 호환되지 않습니다. DLC 플레이 전 모든 모드를 비활성화 해주세요.
     noActiveSavegames: No active savegames found - Click play to start a new game!
 dialogs:
+    saveWriteFailed:
+        title: 저장 실패
+        desc: 최근 진행 상황을 저장하지 못했습니다. 현재 게임은 유지됩니다. 저장 공간 또는 브라우저 권한을 확인한 후 다시 저장해 주세요.
     buttons:
         ok: 확인
         delete: 지우기
@@ -209,6 +212,27 @@ dialogs:
             game - If that does not help, try reinstalling and verifying the
             game files via Steam. <br><br> Error Message:"
 ingame:
+    touchContext:
+        title: 작업
+        marker: 마커 추가
+        editMarker: 마커 수정
+        hub: 허브로 이동
+        pick: 건물 또는 자원 선택
+        select: 영역 선택
+        selecting: 영역 선택
+        cancelSelect: 영역 선택 모드 해제
+        copy: 선택한 건물 복사
+        cut: 선택한 건물 잘라내기
+        delete: 선택한 건물 철거
+        clearBelts: 선택한 벨트 및 건물 비우기
+        clearSelection: 선택 해제
+        paste: 마지막 청사진 붙여넣기
+        layer: 건축 / 전선 레이어 전환
+    touchControls:
+        rotate: 회전
+        cancel: 취소
+        erase: 철거
+        direction: 설치 방향
     keybindingsOverlay:
         moveMap: 이동
         selectBuildings: 영역 선택
@@ -743,10 +767,9 @@ settings:
     buildDate: 제작 <at-date>
     labels:
         uiScale:
-            title: UI 크기
+            title: GUI 크기
             description:
-                사용자 인터페이스의 크기를 변경합니다. 인터페이스는 당신의 해상도에 따라 확장되는데 이 설정은 그 확장의 정도를
-                제어합니다.
+                메뉴, HUD 및 글자 크기를 기기의 기본 UI 크기 대비 60%에서 200%까지 변경합니다.
             scales:
                 super_small: 매우 작게
                 small: 작게
@@ -852,6 +875,16 @@ settings:
             description:
                 기본적으로 활성화되어 있으며, 배치할 건물을 선택한 상태에서 마우스 우클릭 시 커서를 지웁니다. 비활성화할 경우, 건물을
                 커서에 선택한 채로 우클릭하면 바로 건물을 삭제할 수 있습니다.
+        limitRenderResolution:
+            title: 렌더링 해상도 제한 (못생김)
+            description: 게임 화면의 내부 해상도를 약 1280 x 800 픽셀 이내로 제한합니다. 게임 시뮬레이션과 UI 크기는 유지됩니다.
+        limitCanvasCache:
+            title: 캔버스 캐시 절약
+            description: 미사용 캔버스 버퍼 캐시를 64 MiB 대신 16 MiB로 제한합니다. 사용 중인 게임 객체의 메모리는 제한하지 않습니다.
+        disableMenuAnimation:
+            title: 메뉴 배경 애니메이션 끄기
+            description: 메인 메뉴의 배경 동영상을 제거합니다. 메인 메뉴로 돌아갈 때 적용됩니다.
+
         lowQualityTextures:
             title: 저품질 텍스처 (못생김)
             description: 성능 향상을 위해 낮은 품질의 텍스처를 사용합니다. 이것은 게임을 아주 못생기게 만들 겁니다!
@@ -1038,6 +1071,7 @@ tips:
     - F4 키를 두번 누르면 마우스와 카메라의 타일을 표시합니다.
     - 왼쪽에 고정된 도형을 클릭하여 고정을 해제할 수 있습니다.
 puzzleMenu:
+    offlineNotice: 서버에 연결되지 않아 온라인 퍼즐을 이용할 수 없습니다. 퍼즐 편집기는 사용할 수 있지만 오프라인에서는 퍼즐을 저장하거나 게시할 수 없습니다.
     play: 플레이
     edit: 편집
     title: 퍼즐 모드

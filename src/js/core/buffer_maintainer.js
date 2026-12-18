@@ -75,12 +75,19 @@ export class BufferMaintainer {
             for (let i = 0; i < unusedSubKeys.length; ++i) {
                 subCache.delete(unusedSubKeys[i]);
             }
+            if (!subCache.size) this.cache.delete(key);
         });
 
         // Make sure our backlog never gets too big
         clearBufferBacklog();
 
         ++this.iterationIndex;
+    }
+
+    dispose() {
+        this.cache.forEach(subCache => subCache.forEach(entry => freeCanvas(entry.canvas)));
+        this.cache.clear();
+        clearBufferBacklog();
     }
 
     update() {

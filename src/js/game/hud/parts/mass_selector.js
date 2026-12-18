@@ -25,6 +25,7 @@ export class HUDMassSelector extends BaseHUDPart {
         this.currentSelectionStartWorld = null;
         this.currentSelectionEnd = null;
         this.selectedUids = new Set();
+        this.touchSelectionMode = false;
 
         this.root.signals.entityQueuedForDestroy.add(this.onEntityDestroyed, this);
         this.root.hud.signals.pasteBlueprintRequested.add(this.clearSelection, this);
@@ -32,6 +33,10 @@ export class HUDMassSelector extends BaseHUDPart {
         this.root.camera.downPreHandler.add(this.onMouseDown, this);
         this.root.camera.movePreHandler.add(this.onMouseMove, this);
         this.root.camera.upPostHandler.add(this.onMouseUp, this);
+        this.root.camera.touchGestureCanceled.add(() => {
+            this.currentSelectionStartWorld = null;
+            this.currentSelectionEnd = null;
+        }, this);
 
         this.root.keyMapper.getBinding(KEYMAPPINGS.general.back).addToTop(this.onBack, this);
         this.root.keyMapper
@@ -72,6 +77,7 @@ export class HUDMassSelector extends BaseHUDPart {
      */
     clearSelection() {
         this.selectedUids = new Set();
+        this.touchSelectionMode = false;
     }
 
     confirmDelete() {
@@ -207,7 +213,9 @@ export class HUDMassSelector extends BaseHUDPart {
      * @param {enumMouseButton} mouseButton
      */
     onMouseDown(pos, mouseButton) {
-        if (!this.root.keyMapper.getBinding(KEYMAPPINGS.massSelect.massSelectStart).pressed) {
+        const touchSelecting = this.touchSelectionMode && this.root.camera.lastInputWasTouch;
+        if (touchSelecting && this.root.camera.getIsMapOverlayActive()) return;
+        if (!touchSelecting && !this.root.keyMapper.getBinding(KEYMAPPINGS.massSelect.massSelectStart).pressed) {
             return;
         }
 
@@ -264,6 +272,7 @@ export class HUDMassSelector extends BaseHUDPart {
 
             this.currentSelectionStartWorld = null;
             this.currentSelectionEnd = null;
+            this.touchSelectionMode = false;
         }
     }
 

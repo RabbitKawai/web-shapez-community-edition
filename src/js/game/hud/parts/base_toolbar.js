@@ -1,4 +1,5 @@
 import { gMetaBuildingRegistry } from "../../../core/global_registries";
+import { SUPPORT_TOUCH } from "../../../core/config";
 import { Logger } from "../../../core/logging";
 import { STOP_PROPAGATION } from "../../../core/signal";
 import { makeDiv, safeModulo } from "../../../core/utils";
@@ -125,6 +126,8 @@ export class HUDBaseToolbar extends BaseHUDPart {
 
             this.trackClicks(icon, () => this.selectBuildingForPlacement(metaBuilding), {
                 clickSound: null,
+                // Let an enlarged touch toolbar scroll instead of capturing the swipe.
+                preventDefault: !SUPPORT_TOUCH,
             });
 
             //lock icon for puzzle editor

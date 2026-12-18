@@ -1,0 +1,148 @@
+name: Web port CI
+
+on:
+  push:
+    branches: [web-port, main, anaxi-cloud-save]
+  pull_request:
+    branches: [main, web-port]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg default-jre
+          ffmpeg -hide_banner -muxers | grep -w mp3
+          ffmpeg -hide_banner -encoders | grep -w libmp3lame
+      - name: Install dependencies
+        run: npm ci
+      - name: Anaxi API regression tests
+        run: node --test anaxi-api/worker.test.js
+      - name: Rendering regression tests
+        run: node scripts/rendering-regression.cjs
+      - name: Build web edition
+        run: |
+          npm run gulp -- build.web.full
+          rm -f build/res/sounds/music/puzzle-full.mp3
+      - name: Verify generated files
+        run: |
+          test -s build/index.html
+          test -s build/bundle.js
+          test -s build/main.css
+          test -s build/res/sounds/sfx.mp3
+      - name: Install browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/web-smoke" --no-save playwright
+          "$RUNNER_TEMP/web-smoke/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Browser smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/site/shapez"
+          cp -a build/. "$RUNNER_TEMP/site/shapez/"
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/shapez/ >/dev/null; then break; fi
+            sleep 1
+          done
+          mkdir -p web-test-results
+          node scripts/web-smoke.cjs
+      - name: Upload browser test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: web-test-results/
+          if-no-files-found: ignore
+      - name: Prepare Cloudflare Pages upload
+        run: |
+          cp LICENSE build/LICENSE
+          git rev-parse HEAD > build/BUILD_COMMIT.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [p for p in Path("build").rglob("*") if p.is_file()]
+          oversized = [str(p) for p in files if p.stat().st_size > 25 * 1024 * 1024]
+          if oversized:
+              raise SystemExit("Cloudflare Pages asset size limit exceeded: " + ", ".join(oversized))
+          if len(files) > 1000:
+              raise SystemExit("Cloudflare Pages dashboard direct-upload file count limit exceeded")
+          print(f"Cloudflare upload checks passed: {len(files)} files; largest = {max(p.stat().st_size for p in files)} bytes")
+          PY
+      - name: Upload verified Cloudflare Pages package
+        uses: actions/upload-artifact@v4
+        with:
+          name: shapez-ce-cloudflare
+          path: build/
+          if-no-files-found: error
+      - name: Archive corresponding source
+        run: git archive --format=zip --output="$RUNNER_TEMP/shapez-ce-source.zip" HEAD
+      - name: Upload corresponding source separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: shapez-ce-source
+          path: ${{ runner.temp }}/shapez-ce-source.zip
+          if-no-files-found: error
+
+  publish-cloudflare-branch:
+    # Until the web-port PR is merged, publish only tested web-port pushes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/web-port'
+    needs: build-web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: cloudflare-deploy-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: shapez-ce-cloudflare
+          path: ${{ runner.temp }}/cloudflare-site
+      - name: Publish tested static assets to Cloudflare deployment branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(git ls-remote origin refs/heads/web-port | cut -f1)"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "A newer source commit exists; not publishing stale build."
+            exit 0
+          fi
+          site="$RUNNER_TEMP/cloudflare-site"
+          test -s "$site/index.html"
+          worktree="$RUNNER_TEMP/cloudflare-publish"
+          if git ls-remote --exit-code --heads origin cloudflare-deploy >/dev/null; then
+            git fetch --depth=1 origin refs/heads/cloudflare-deploy
+            git worktree add --detach "$worktree" FETCH_HEAD
+            git -C "$worktree" rm -rf --ignore-unmatch .
+          else
+            git worktree add --detach "$worktree" HEAD
+            git -C "$worktree" switch --orphan cloudflare-deploy
+          fi
+          mkdir -p "$worktree/public"
+          cp -a "$site/." "$worktree/public/"
+          cp "$GITHUB_WORKSPACE/scripts/cloudflare-wrangler.jsonc" "$worktree/wrangler.jsonc"
+          printf '%s\n' "Generated from $GITHUB_SHA by Web port CI. Do not edit this branch directly." > "$worktree/README.md"
+          git -C "$worktree" add -A
+          if git -C "$worktree" diff --cached --quiet; then
+            echo "Static site unchanged."
+            exit 0
+          fi
+          git -C "$worktree" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish tested web build $GITHUB_SHA"
+          git -C "$worktree" push origin HEAD:refs/heads/cloudflare-deploy

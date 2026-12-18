@@ -1,4 +1,5 @@
 import { globalConfig } from "../../core/config";
+import { isWebEdition } from "../../core/web_performance";
 import { DrawParameters } from "../../core/draw_parameters";
 import { GameSystem } from "../game_system";
 import { MapChunkView } from "../map_chunk_view";
@@ -10,8 +11,9 @@ export class MapResourcesSystem extends GameSystem {
      * Draws the map resources
      * @param {DrawParameters} parameters
      * @param {MapChunkView} chunk
+     * @param {boolean=} restrictTileRange Keep native/mod rendering unchanged.
      */
-    drawChunk(parameters, chunk) {
+    drawChunk(parameters, chunk, restrictTileRange = isWebEdition) {
         const basicChunkBackground = this.root.buffers.getForKey({
             key: "mapresourcebg",
             subKey: chunk.renderKey,
@@ -51,11 +53,28 @@ export class MapResourcesSystem extends GameSystem {
             // HIGH QUALITY: Draw all items
             const layer = chunk.lowerLayer;
             const layerEntities = chunk.contents;
-            for (let x = 0; x < globalConfig.mapChunkSize; ++x) {
+            // Only native shape/color resource icons are present in the web
+            // edition. Keep an entire diameter of overscan (their actual
+            // radius is at most half a diameter), and retain each item's
+            // original exact clipping routine and x-major draw order.
+            let minX = 0, minY = 0;
+            let maxX = globalConfig.mapChunkSize - 1, maxY = maxX;
+            if (restrictTileRange) {
+                const visible = parameters.visibleRect;
+                const size = globalConfig.tileSize;
+                const margin = globalConfig.defaultItemDiameter;
+                const baseX = chunk.tileX * size + globalConfig.halfTileSize;
+                const baseY = chunk.tileY * size + globalConfig.halfTileSize;
+                minX = Math.max(0, Math.ceil((visible.x - margin - baseX) / size));
+                minY = Math.max(0, Math.ceil((visible.y - margin - baseY) / size));
+                maxX = Math.min(maxX, Math.floor((visible.x + visible.w + margin - baseX) / size));
+                maxY = Math.min(maxY, Math.floor((visible.y + visible.h + margin - baseY) / size));
+            }
+            for (let x = minX; x <= maxX; ++x) {
                 const row = layer[x];
                 const rowEntities = layerEntities[x];
                 const worldX = (chunk.tileX + x) * globalConfig.tileSize;
-                for (let y = 0; y < globalConfig.mapChunkSize; ++y) {
+                for (let y = minY; y <= maxY; ++y) {
                     const lowerItem = row[y];
 
                     const entity = rowEntities[y];

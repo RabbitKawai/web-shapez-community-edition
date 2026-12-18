@@ -40,7 +40,7 @@ export const MUSIC = {
 
 MUSIC.menu = "menu";
 
-MUSIC.puzzle = "puzzle-full";
+if (typeof ipcRenderer !== "undefined") MUSIC.puzzle = "puzzle-full";
 
 export class SoundInstanceInterface {
     constructor(key, url) {

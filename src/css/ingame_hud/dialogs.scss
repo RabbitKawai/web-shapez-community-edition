@@ -85,7 +85,9 @@
 
     > .dialogInner {
         background: #fff;
-        max-height: calc(100vh - 4rem);
+        max-height: calc(100dvh - 2rem);
+        max-width: calc(100vw - 1rem);
+        box-sizing: border-box;
         border-radius: $globalBorderRadius;
         display: flex;
         flex-direction: column;
@@ -158,6 +160,8 @@
             overflow-y: auto;
             pointer-events: all;
             width: 35rem;
+            max-width: 100%;
+            min-height: 0;
 
             @include DarkThemeOverride {
                 color: #aaa;

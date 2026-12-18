@@ -35,22 +35,27 @@ const cookie = state => "__Host-anaxi-state=" + state + "; Secure; HttpOnly; Sam
 function getCookie(request) {
     return (request.headers.get("Cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith("__Host-anaxi-state="))?.split("=")[1];
 }
-function callbackPage(origin, token, expiresAt) {
-    const nonce = random();
-    const payload = JSON.stringify({ type: "anaxi-auth", token, expiresAt });
-    const html = "<!doctype html><meta charset=utf-8><title>Anaxi</title><p>Sign-in complete. Return to your game.</p><script nonce='" + nonce + "'>if(window.opener){window.opener.postMessage(" + payload + "," + JSON.stringify(origin) + ");}</script>";
-    return new Response(html, { headers: { ...noStore, "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": "default-src 'none'; script-src 'nonce-" + nonce + "'; frame-ancestors 'none'; base-uri 'none'",
-        "Set-Cookie": cookie("") } });
+function callbackPage(ok) {
+    const message = ok ? "Sign-in complete. Return to your game and close this window." : "Sign-in canceled. Return to your game.";
+    return new Response("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Anaxi</title><h1>Anaxi</h1><p>" + message + "</p>", {
+        headers: { ...noStore, "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            "Set-Cookie": cookie("") }
+    });
 }
 async function start(request, env, url) {
     const origin = url.searchParams.get("origin");
     if (!ORIGINS.has(origin)) return fail(403, "origin_not_allowed");
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.DB) return fail(503, "auth_not_configured");
-    const state = random(), verifier = random(), now = Date.now();
+    const proofHash = url.searchParams.get("proof");
+    if (!proofHash || !TOKEN.test(proofHash)) return fail(400, "invalid_login_proof");
+    const state = random(), verifier = random(), now = Date.now(), stateHash = await hash(state);
     await env.DB.batch([
         env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now),
-        env.DB.prepare("INSERT INTO oauth_states VALUES (?, ?, ?, ?)").bind(await hash(state), origin, verifier, now + 300000)
+        env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now),
+        env.DB.prepare("INSERT INTO oauth_states VALUES (?, ?, ?, ?)").bind(stateHash, origin, verifier, now + 300000),
+        env.DB.prepare("INSERT INTO auth_handoffs (proof_hash,state_hash,origin,expires_at) VALUES (?,?,?,?)")
+            .bind(proofHash, stateHash, origin, now + 300000)
     ]);
     const params = new URLSearchParams({
         client_id: env.GOOGLE_CLIENT_ID, redirect_uri: API + "/auth/callback",
@@ -64,10 +69,14 @@ async function start(request, env, url) {
 async function callback(request, env, url) {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.DB) return fail(503, "auth_not_configured");
     const state = url.searchParams.get("state"), code = url.searchParams.get("code");
-    if (!state || !TOKEN.test(state) || getCookie(request) !== state || !code) return fail(400, "invalid_oauth_state");
+    if (!state || !TOKEN.test(state) || getCookie(request) !== state) return fail(400, "invalid_oauth_state");
     const pending = await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING origin, verifier")
         .bind(await hash(state), Date.now()).first();
     if (!pending || !ORIGINS.has(pending.origin)) return fail(400, "expired_or_used_state");
+    if (!code) {
+        await env.DB.prepare("UPDATE auth_handoffs SET canceled = 1 WHERE state_hash = ?").bind(await hash(state)).run();
+        return callbackPage(false);
+    }
     const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
         body: new URLSearchParams({ grant_type: "authorization_code", code,
             client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
@@ -85,12 +94,31 @@ async function callback(request, env, url) {
     await env.DB.prepare("INSERT INTO accounts (id, google_sub, created_at) VALUES (?, ?, ?) ON CONFLICT(google_sub) DO NOTHING")
         .bind(crypto.randomUUID(), user.sub, now).run();
     const account = await env.DB.prepare("SELECT id FROM accounts WHERE google_sub = ?").bind(user.sub).first();
+    const completed = await env.DB.prepare("UPDATE auth_handoffs SET user_id = ? WHERE state_hash = ? AND expires_at > ? AND origin = ?")
+        .bind(account.id, await hash(state), now, pending.origin).run();
+    if (completed.meta.changes !== 1) return fail(400, "expired_login");
+    return callbackPage(true);
+}
+async function pollLogin(request, env, origin) {
+    // The game retains the preimage; neither the OAuth URL nor callback contains a session token.
+    let body;
+    try {
+        const raw = await boundedBody(request, 256);
+        if (!raw) return fail(400, "invalid_login_proof");
+        body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    } catch (_) { return fail(400, "invalid_login_proof"); }
+    if (!body || typeof body.proof !== "string" || !TOKEN.test(body.proof)) return fail(400, "invalid_login_proof");
+    const key = await hash(body.proof), now = Date.now();
+    const completed = await env.DB.prepare("DELETE FROM auth_handoffs WHERE proof_hash = ? AND origin = ? AND expires_at > ? AND (user_id IS NOT NULL OR canceled = 1) RETURNING user_id, canceled")
+        .bind(key, origin, now).first();
+    if (!completed) return json({ pending: true }, 202);
+    if (completed.canceled) return fail(400, "sign_in_canceled");
     const token = random(), expiresAt = now + 8 * 60 * 60 * 1000;
     await env.DB.batch([
         env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
-        env.DB.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind(await hash(token), account.id, expiresAt)
+        env.DB.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind(await hash(token), completed.user_id, expiresAt)
     ]);
-    return callbackPage(pending.origin, token, expiresAt);
+    return json({ token, expiresAt });
 }
 async function authenticate(request, env) {
     const bearer = request.headers.get("Authorization") || "";
@@ -100,10 +128,10 @@ async function authenticate(request, env) {
         .bind(tokenHash, Date.now()).first();
     return session && { id: session.user_id, tokenHash };
 }
-async function boundedBody(request) {
+async function boundedBody(request, max = MAX) {
     if (!request.body) return null;
     const length = request.headers.get("Content-Length");
-    if (length && Number(length) > MAX) return null;
+    if (length && Number(length) > max) return null;
     const reader = request.body.getReader();
     const chunks = [];
     let total = 0;
@@ -111,7 +139,7 @@ async function boundedBody(request) {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > MAX) { await reader.cancel(); return null; }
+        if (total > max) { await reader.cancel(); return null; }
         chunks.push(value);
     }
     const out = new Uint8Array(total);
@@ -135,9 +163,9 @@ class D1SaveStorage {
             .bind(user, game).all();
         return rows.results;
     }
-    async put(user, game, slot, bytes) {
+    async put(user, game, slot, bytes, format) {
         const id = crypto.randomUUID(), createdAt = Date.now();
-        const key = "d1:" + id + ":" + await checksum(bytes);
+        const key = (format === "msgpack" ? "d1msgpack:" : "d1:") + id + ":" + await checksum(bytes);
         const statements = [
             this.db.prepare(`INSERT INTO backups (id,user_id,game_id,slot_id,object_key,size_bytes,created_at)
                 SELECT ?,?,?,?,?,?,?
@@ -158,27 +186,28 @@ class D1SaveStorage {
         return { id, slotId: slot, sizeBytes: bytes.length, createdAt };
     }
     async get(user, game, id) {
-        // Single snapshot query; ownership is verified before payload leaves the database.
-        const rows = await this.db.prepare(`SELECT b.object_key, b.size_bytes, c.chunk_index, c.payload
-            FROM backups b LEFT JOIN backup_chunks c ON c.backup_id = b.id
-            WHERE b.id = ? AND b.user_id = ? AND b.game_id = ? ORDER BY c.chunk_index`)
-            .bind(id, user, game).all();
-        if (!rows.results.length) return null;
-        const { object_key: key, size_bytes: size } = rows.results[0];
-        if (!Number.isInteger(size) || size < 1 || size > MAX || !key.startsWith("d1:" + id + ":"))
+        const metadata = await this.db.prepare("SELECT object_key, size_bytes FROM backups WHERE id = ? AND user_id = ? AND game_id = ?")
+            .bind(id, user, game).first();
+        if (!metadata) return null;
+        const { object_key: key, size_bytes: size } = metadata;
+        const format = key.startsWith("d1msgpack:" + id + ":") ? "msgpack" : "json";
+        const prefix = (format === "msgpack" ? "d1msgpack:" : "d1:") + id + ":";
+        if (!Number.isInteger(size) || size < 1 || size > MAX || !key.startsWith(prefix))
             throw new Error("invalid_backup_metadata");
         const bytes = new Uint8Array(size);
-        let offset = 0, index = 0;
-        for (const row of rows.results) {
-            if (row.chunk_index !== index++ || !Array.isArray(row.payload) ||
-                row.payload.length !== Math.min(CHUNK_BYTES, size - offset) || row.payload.length === 0)
+        let offset = 0;
+        for (let index = 0; offset < size; index++) {
+            const row = await this.db.prepare(`SELECT c.payload FROM backups b JOIN backup_chunks c ON c.backup_id = b.id
+                WHERE b.id = ? AND b.user_id = ? AND b.game_id = ? AND c.chunk_index = ?`)
+                .bind(id, user, game, index).first();
+            if (!row || !Array.isArray(row.payload) || row.payload.length !== Math.min(CHUNK_BYTES, size - offset))
                 throw new Error("invalid_backup_chunk");
             bytes.set(row.payload, offset);
             offset += row.payload.length;
         }
-        if (offset !== size || key !== "d1:" + id + ":" + await checksum(bytes))
+        if (offset !== size || key !== prefix + await checksum(bytes))
             throw new Error("backup_integrity_failed");
-        return bytes;
+        return { bytes, format };
     }
     async remove(user, game, id) {
         // Foreign key cascade removes the payload in the same transaction.
@@ -193,21 +222,23 @@ async function backupRoutes(request, env, user, game, id) {
     if (!id && request.method === "GET") return json(await storage.list(user.id, game));
     if (!id && request.method === "POST") {
         const slot = request.headers.get("X-Anaxi-Slot") || "";
-        if (!UUID.test(slot) || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return fail(400, "invalid_save_request");
+        const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+        const format = type === "application/x-msgpack" ? "msgpack" : type === "application/json" ? "json" : null;
+        if (!UUID.test(slot) || !format) return fail(400, "invalid_save_request");
         const bytes = await boundedBody(request);
         if (!bytes || !bytes.length) return fail(413, "save_too_large_or_empty");
-        try {
+        if (format === "json") try {
             const save = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
             if (!save || !Number.isInteger(save.version) || !save.dump || typeof save.dump !== "object" || Array.isArray(save.dump))
                 return fail(400, "invalid_save_format");
         } catch (_) { return fail(400, "invalid_save_json"); }
-        const backup = await storage.put(user.id, game, slot, bytes);
+        const backup = await storage.put(user.id, game, slot, bytes, format);
         return backup ? json(backup, 201) : fail(409, "backup_quota_exceeded");
     }
     if (!id || !UUID.test(id)) return fail(404, "backup_not_found");
     if (request.method === "GET") {
-        const bytes = await storage.get(user.id, game, id);
-        return bytes ? new Response(bytes, { headers: { ...noStore, "Content-Type": "application/json" } }) : fail(404, "backup_not_found");
+        const result = await storage.get(user.id, game, id);
+        return result ? new Response(result.bytes, { headers: { ...noStore, "Content-Type": result.format === "msgpack" ? "application/x-msgpack" : "application/json" } }) : fail(404, "backup_not_found");
     }
     if (request.method === "DELETE") {
         return await storage.remove(user.id, game, id)
@@ -228,6 +259,7 @@ export default {
             if (!ORIGINS.has(origin)) return fail(403, "origin_not_allowed");
             if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }), origin);
             if (!env.DB) return cors(fail(503, "database_not_configured"), origin);
+            if (url.pathname === "/auth/poll" && request.method === "POST") return cors(await pollLogin(request, env, origin), origin);
             const user = await authenticate(request, env);
             if (!user) return cors(fail(401, "sign_in_required"), origin);
             if (url.pathname === "/auth/logout" && request.method === "POST") {

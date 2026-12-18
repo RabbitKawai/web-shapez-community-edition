@@ -1,6 +1,7 @@
 import { Application } from "@/application";
 import { Compression, DefaultCompression } from "@/core/compression";
 import { FsError } from "./fs_error";
+import { browserFsJob } from "./browser_storage";
 
 export const STORAGE_SAVES = "saves";
 export const STORAGE_MOD_PREFIX = "mod/";
@@ -77,6 +78,9 @@ export class Storage {
     }
 
     private invokeFsJob(data: FsJob) {
+        if (typeof ipcRenderer === "undefined") {
+            return browserFsJob(this.id, data);
+        }
         return ipcRenderer
             .invoke("fs-job", {
                 id: this.id,

@@ -1400,7 +1400,7 @@ export class BeltPath extends BasicSerializableObject {
      * Draws the path
      * @param {DrawParameters} parameters
      */
-    draw(parameters) {
+    draw(parameters, skipOffscreenTiles = true) {
         if (!parameters.visibleRect.containsRect(this.worldBounds)) {
             return;
         }
@@ -1442,19 +1442,53 @@ export class BeltPath extends BasicSerializableObject {
         /**
          * @type {Array<[Vector, BaseItem]>}
          */
-        let drawStack = [];
+        const drawStack = [];
         let drawStackProp = "";
+
+        // Avoid the extra coarse test when the entire path is on screen.
+        // This is a conservative tile-level rejection, not a replacement for
+        // the exact per-item visibility test below.
+        const visible = parameters.visibleRect;
+        const bounds = this.worldBounds;
+        const checkTiles = skipOffscreenTiles &&
+            !(visible.x <= bounds.x && visible.y <= bounds.y &&
+                visible.x + visible.w >= bounds.x + bounds.w &&
+                visible.y + visible.h >= bounds.y + bounds.h);
+        const tileSize = globalConfig.tileSize;
+        // Native straight/curved belts keep item centers inside half a tile.
+        // Allow the original transform's 0.02-tile tolerance plus item radius.
+        const tileMargin = tileSize * 0.521 + globalConfig.defaultItemDiameter;
 
         // Iterate whole track and check items
         for (let i = 0; i < this.entityPath.length; ++i) {
             const entity = this.entityPath[i];
             const beltComp = entity.components.Belt;
             const beltLength = beltComp.getEffectiveLengthTiles();
+            const trackEnd = trackPos + beltLength;
+            const staticComp = entity.components.StaticMapEntity;
+
+            if (checkTiles && beltLength <= 1 && staticComp.origin &&
+                trackEnd >= currentItemPos - 1e-5 &&
+                !visible.containsCircle(staticComp.origin.x * tileSize + globalConfig.halfTileSize,
+                    staticComp.origin.y * tileSize + globalConfig.halfTileSize, tileMargin)) {
+                // No item center on this tile (including its full draw radius)
+                // can pass the exact visibility check. Flush a preceding stack
+                // once, then advance each spacing in the original order.
+                this.drawDrawStack(drawStack, parameters, drawStackProp);
+                drawStack.length = 0;
+                drawStackProp = "";
+                do {
+                    currentItemPos += this.items[currentItemIndex][0 /* nextDistance */];
+                    ++currentItemIndex;
+                    if (currentItemIndex >= this.items.length) return;
+                } while (trackEnd >= currentItemPos - 1e-5);
+                trackPos = trackEnd;
+                continue;
+            }
 
             // Check if the current items are on the belt
-            while (trackPos + beltLength >= currentItemPos - 1e-5) {
+            while (trackEnd >= currentItemPos - 1e-5) {
                 // It's on the belt, render it now
-                const staticComp = entity.components.StaticMapEntity;
                 assert(
                     currentItemPos - trackPos >= 0,
                     "invalid track pos: " + currentItemPos + " vs " + trackPos + " (l  =" + beltLength + ")"
@@ -1477,7 +1511,7 @@ export class BeltPath extends BasicSerializableObject {
                     // this one isn't visible, do not  append it
                     // Start a new stack
                     this.drawDrawStack(drawStack, parameters, drawStackProp);
-                    drawStack = [];
+                    drawStack.length = 0;
                     drawStackProp = "";
                 } else {
                     if (drawStack.length > 1) {
@@ -1492,7 +1526,7 @@ export class BeltPath extends BasicSerializableObject {
                         } else {
                             // Start a new stack, since item doesn't follow in row
                             this.drawDrawStack(drawStack, parameters, drawStackProp);
-                            drawStack = [];
+                            drawStack.length = 0;
                             drawStackProp = "";
                         }
                     } else if (drawStack.length === 1) {
@@ -1510,13 +1544,13 @@ export class BeltPath extends BasicSerializableObject {
                             } else {
                                 // Start a new stack
                                 this.drawDrawStack(drawStack, parameters, drawStackProp);
-                                drawStack = [];
+                                drawStack.length = 0;
                                 drawStackProp = "";
                             }
                         } else {
                             // Start a new stack, since item doesn't equal
                             this.drawDrawStack(drawStack, parameters, drawStackProp);
-                            drawStack = [];
+                            drawStack.length = 0;
                             drawStackProp = "";
                         }
                     } else {
@@ -1536,7 +1570,7 @@ export class BeltPath extends BasicSerializableObject {
                 ) {
                     // If next item is not directly following, abort drawing
                     this.drawDrawStack(drawStack, parameters, drawStackProp);
-                    drawStack = [];
+                    drawStack.length = 0;
                     drawStackProp = "";
                 }
 
