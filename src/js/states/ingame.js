@@ -1,3 +1,4 @@
+import { startPlaytime } from "../anaxi/playtime";
 import { globalConfig } from "../core/config";
 import { GameState } from "../core/game_state";
 import { Logger, logSection } from "../core/logging";
@@ -83,6 +84,7 @@ export class InGameState extends GameState {
          */
         this.currentSavePromise = null;
         this.saveFailureNotified = false;
+        this.stopAnaxiPlaytime = null;
     }
 
     get dialogs() {
@@ -131,6 +133,10 @@ export class InGameState extends GameState {
     }
 
     onLeave() {
+        if (this.stopAnaxiPlaytime) {
+            this.stopAnaxiPlaytime();
+            this.stopAnaxiPlaytime = null;
+        }
         if (this.core) {
             this.stageDestroyed();
         }
@@ -363,6 +369,7 @@ export class InGameState extends GameState {
             this.core.resize(this.app.screenWidth, this.app.screenHeight);
 
             MOD_SIGNALS.gameStarted.dispatch(this.core.root);
+            if (!this.stopAnaxiPlaytime) this.stopAnaxiPlaytime = startPlaytime("shapez-ce", () => Boolean(this.app.pageVisible && this.getIsIngame() && !window.APP_ERROR_OCCURED));
         }
     }
 

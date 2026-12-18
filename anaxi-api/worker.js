@@ -1,7 +1,8 @@
 // Anaxi API preview. Requires D1 DB and Google OAuth secrets.
 // Only the approved game origin may use this API. No Google tokens are retained.
 const API = "https://anaxi-api.anaxi.workers.dev";
-const ORIGINS = new Set(["https://shapez.anaxi.workers.dev", "https://anaxi.anaxi.workers.dev"]);
+const ORIGINS = new Set(["https://shapez.anaxi.workers.dev", "https://anaxi.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"]);
+const PLAY_ORIGINS = new Map([["https://shapez.anaxi.workers.dev", "shapez-ce"], ["https://shapez-anaxi-preview.anaxi.workers.dev", "shapez-ce"]]);
 const MAX = 8 * 1024 * 1024;
 const LIMIT = 30;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -113,7 +114,7 @@ async function pollLogin(request, env, origin) {
         .bind(key, origin, now).first();
     if (!completed) return json({ pending: true }, 202);
     if (completed.canceled) return fail(400, "sign_in_canceled");
-    const token = random(), expiresAt = now + 8 * 60 * 60 * 1000;
+    const token = random(), expiresAt = now + 7 * 24 * 60 * 60 * 1000;
     await env.DB.batch([
         env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
         env.DB.prepare("INSERT INTO sessions VALUES (?, ?, ?)").bind(await hash(token), completed.user_id, expiresAt)
@@ -124,9 +125,9 @@ async function authenticate(request, env) {
     const bearer = request.headers.get("Authorization") || "";
     if (!bearer.startsWith("Bearer ") || !TOKEN.test(bearer.slice(7))) return null;
     const tokenHash = await hash(bearer.slice(7));
-    const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
+    const session = await env.DB.prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?")
         .bind(tokenHash, Date.now()).first();
-    return session && { id: session.user_id, tokenHash };
+    return session && { id: session.user_id, tokenHash, expiresAt: session.expires_at };
 }
 async function boundedBody(request, max = MAX) {
     if (!request.body) return null;
@@ -246,6 +247,54 @@ async function backupRoutes(request, env, user, game, id) {
     }
     return fail(405, "method_not_allowed");
 }
+async function playtimeInfo(db, userId) {
+    const preference = await db.prepare("SELECT enabled FROM playtime_preferences WHERE user_id = ?").bind(userId).first();
+    const result = await db.prepare("SELECT game_id AS gameId, total_seconds AS seconds FROM playtime_totals WHERE user_id = ? ORDER BY game_id").bind(userId).all();
+    return { enabled: Boolean(preference && preference.enabled), games: result.results };
+}
+async function parseSmallJson(request) {
+    if ((request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json") return null;
+    try {
+        const bytes = await boundedBody(request, 512);
+        return bytes && JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
+    } catch (_) { return null; }
+}
+async function playtimeRoutes(request, env, user, path, origin) {
+    const db = env.DB;
+    if (path === "/v1/playtime" && request.method === "GET") return json(await playtimeInfo(db, user.id));
+    if (path === "/v1/playtime/preference" && request.method === "POST") {
+        const data = await parseSmallJson(request);
+        if (!data || typeof data.enabled !== "boolean") return fail(400, "invalid_preference");
+        await db.prepare("INSERT INTO playtime_preferences(user_id, enabled) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled").bind(user.id, data.enabled ? 1 : 0).run();
+        return json(await playtimeInfo(db, user.id));
+    }
+    if (path === "/v1/playtime" && request.method === "DELETE") {
+        await db.batch([
+            db.prepare("INSERT INTO playtime_preferences(user_id, enabled) VALUES (?, 0) ON CONFLICT(user_id) DO UPDATE SET enabled = 0").bind(user.id),
+            db.prepare("DELETE FROM playtime_totals WHERE user_id = ?").bind(user.id)
+        ]);
+        return json({ enabled: false, games: [] });
+    }
+    const match = /^\/v1\/games\/([a-z0-9-]+)\/playtime$/.exec(path);
+    if (!match || request.method !== "POST" || PLAY_ORIGINS.get(origin) !== match[1]) return fail(403, "invalid_playtime_origin");
+    const data = await parseSmallJson(request);
+    if (!data || !Number.isSafeInteger(data.seconds) || data.seconds < 1 || data.seconds > 60 ||
+        typeof data.reportId !== "string" || !UUID.test(data.reportId)) return fail(400, "invalid_playtime_report");
+    // One aggregate row per game/account. A single atomic statement applies the opt-in,
+    // ignores immediate duplicates, and caps overlapping reports by wall-clock elapsed time.
+    const row = await db.prepare(`INSERT INTO playtime_totals (user_id,game_id,total_seconds,last_report_ms,last_report_id)
+        SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM playtime_preferences WHERE user_id=? AND enabled=1)
+        ON CONFLICT(user_id,game_id) DO UPDATE SET
+        total_seconds = playtime_totals.total_seconds + MIN(excluded.total_seconds, MAX(0, CAST((excluded.last_report_ms-playtime_totals.last_report_ms)/1000 AS INTEGER))),
+        last_report_ms = MAX(playtime_totals.last_report_ms, excluded.last_report_ms),
+        last_report_id = excluded.last_report_id
+        WHERE excluded.last_report_id <> playtime_totals.last_report_id
+        RETURNING total_seconds AS seconds`).bind(user.id,match[1],data.seconds,Date.now(),data.reportId,user.id).first();
+    if (row) return json(row);
+    const pref = await db.prepare("SELECT enabled FROM playtime_preferences WHERE user_id=?").bind(user.id).first();
+    if (!pref || !pref.enabled) return fail(403, "tracking_disabled");
+    return json({ duplicate: true });
+}
 export default {
     async fetch(request, env) {
         const url = new URL(request.url), origin = request.headers.get("Origin");
@@ -266,6 +315,11 @@ export default {
                 await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(user.tokenHash).run();
                 return cors(new Response(null, { status: 204, headers: noStore }), origin);
             }
+            if (url.pathname === "/auth/session" && request.method === "GET") {
+                const preference = await env.DB.prepare("SELECT enabled FROM playtime_preferences WHERE user_id = ?").bind(user.id).first();
+                return cors(json({ expiresAt: user.expiresAt, trackingEnabled: Boolean(preference && preference.enabled) }), origin);
+            }
+            if (url.pathname.startsWith("/v1/playtime") || url.pathname.endsWith("/playtime")) return cors(await playtimeRoutes(request, env, user, url.pathname, origin), origin);
             const match = /^\/v1\/games\/([a-z0-9-]+)\/backups(?:\/([a-f0-9-]+))?$/.exec(url.pathname);
             return cors(match ? await backupRoutes(request, env, user, match[1], match[2]) : fail(404, "not_found"), origin);
         } catch (_) { return cors(fail(500, "internal_error"), origin); }

@@ -1,7 +1,30 @@
-// Anaxi cloud-save client. Session credentials are kept in memory only.
+// Anaxi browser client. Session credentials live in a first-party HttpOnly cookie.
 const API = "https://anaxi-api.anaxi.workers.dev";
 const MAX_BYTES = 8 * 1024 * 1024;
+const ORIGINS = new Set(["https://anaxi.anaxi.workers.dev", "https://shapez.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"]);
 let session = null;
+let trackingEnabled = false;
+export const isAnaxiOrigin = () => ORIGINS.has(location.origin);
+export const canTrackPlaytime = () => isSignedIn() && trackingEnabled;
+async function gateway(path, options = {}) {
+    if (!isAnaxiOrigin()) throw new Error("Anaxi is unavailable on this origin.");
+    return fetch("/api" + path, {
+        ...options, credentials: "same-origin", cache: "no-store",
+        signal: options.signal || AbortSignal.timeout(30000),
+        headers: { ...options.headers, "X-Anaxi-Request": "1", ...(session?{"X-Anaxi-Session":session.tag}:{}) }
+    });
+}
+export async function restoreSession() {
+    if (!isAnaxiOrigin()) return false;
+    const response = await gateway("/auth/session");
+    if (response.status === 401) { session = null; trackingEnabled = false; return false; }
+    if (!response.ok) throw new Error("Anaxi API error (" + response.status + ").");
+    const info = await response.json();
+    if (!Number.isFinite(info.expiresAt) || info.expiresAt <= Date.now() || !/^[a-f0-9]{32}$/.test(info.sessionTag || "")) { session = null; trackingEnabled = false; return false; }
+    session = { expiresAt: info.expiresAt, tag: info.sessionTag };
+    trackingEnabled = info.trackingEnabled === true;
+    return true;
+}
 
 export function isSignedIn() {
     return session !== null && session.expiresAt > Date.now();
@@ -19,8 +42,8 @@ export async function signIn(signal) {
         popup.location.replace(API + "/auth/start?origin=" + encodeURIComponent(location.origin) + "&proof=" + proofHash);
         const deadline = Date.now() + 300000;
         while (Date.now() < deadline && !(signal && signal.aborted)) {
-            const response = await fetch(API + "/auth/poll", {
-                method: "POST", credentials: "omit", cache: "no-store",
+            const response = await gateway("/auth/poll", {
+                method: "POST",
                 signal: AbortSignal.timeout(10000),
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ proof })
@@ -32,11 +55,11 @@ export async function signIn(signal) {
             }
             if (!response.ok) throw new Error("Sign-in failed (" + response.status + ").");
             const msg = await response.json();
-            if (!msg || typeof msg.token !== "string" || !/^[a-f0-9]{64}$/.test(msg.token)
-                || !Number.isFinite(msg.expiresAt) || msg.expiresAt <= Date.now()) {
+            if (!msg || !Number.isFinite(msg.expiresAt) || msg.expiresAt <= Date.now()) {
                 throw new Error("Sign-in failed.");
             }
-            session = { token: msg.token, expiresAt: msg.expiresAt };
+            session = { expiresAt: msg.expiresAt, tag: msg.sessionTag };
+            await restoreSession();
             return;
         }
         throw new Error(signal && signal.aborted ? "Sign-in canceled." : "Sign-in timed out.");
@@ -47,21 +70,19 @@ export async function signIn(signal) {
 
 async function request(path, options = {}) {
     if (!isSignedIn()) throw new Error("Sign in to Anaxi first.");
-    const response = await fetch(API + path, {
-        ...options, credentials: "omit", cache: "no-store",
-        signal: AbortSignal.timeout(30000),
-        headers: { ...options.headers, Authorization: "Bearer " + session.token }
-    });
-    if (response.status === 401) session = null;
+    const response = await gateway(path, options);
+    if (response.status === 401 || response.status === 409) { session = null; trackingEnabled = false; }
     if (!response.ok) throw new Error("Anaxi API error (" + response.status + ").");
     return response;
 }
 
 export async function signOut() {
     try {
-        if (isSignedIn()) await request("/auth/logout", { method: "POST" });
+        const response = await gateway("/auth/logout", { method: "POST" });
+        if (!response.ok && response.status!==401) throw new Error("Sign-out failed (" + response.status + ").");
     } finally {
         session = null;
+        trackingEnabled = false;
     }
 }
 
@@ -86,4 +107,32 @@ export async function downloadBackup(gameId, backupId) {
 
 export async function deleteBackup(gameId, backupId) {
     await request("/v1/games/" + encodeURIComponent(gameId) + "/backups/" + encodeURIComponent(backupId), { method: "DELETE" });
+}
+
+export async function getPlaytime() {
+    const result = await (await request("/v1/playtime")).json();
+    trackingEnabled = result.enabled === true;
+    return result;
+}
+export async function setPlaytimeEnabled(enabled) {
+    const result = await (await request("/v1/playtime/preference", {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({enabled})
+    })).json();
+    trackingEnabled = result.enabled === true;
+    return result;
+}
+export async function clearPlaytime() {
+    const result=await (await request("/v1/playtime",{method:"DELETE"})).json();
+    trackingEnabled=false;
+    return result;
+}
+export async function reportPlaytime(gameId, seconds, reportId) {
+    if (!canTrackPlaytime()) return;
+    const response=await gateway("/v1/games/"+encodeURIComponent(gameId)+"/playtime", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({seconds,reportId}), keepalive:true
+    });
+    if(response.status===401 || response.status===409) { session=null; trackingEnabled=false; }
+    if(response.status===403) trackingEnabled=false;
+    if(!response.ok) throw new Error("Playtime report failed ("+response.status+").");
 }

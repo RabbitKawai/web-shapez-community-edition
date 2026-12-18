@@ -1,7 +1,18 @@
 {
   "name": "shapez",
-  "compatibility_date": "2026-12-16",
+  "compatibility_date": "2026-12-18",
+  "main": "./gateway.js",
   "assets": {
-    "directory": "./public"
-  }
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "services": [
+    {
+      "binding": "API",
+      "service": "anaxi-api"
+    }
+  ]
 }

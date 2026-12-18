@@ -47,3 +47,17 @@ CREATE TABLE IF NOT EXISTS auth_handoffs (
     canceled INTEGER NOT NULL DEFAULT 0 CHECK(canceled IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS auth_handoffs_expiry ON auth_handoffs(expires_at);
+
+-- Playtime is opt-in. Store aggregate seconds and the last report watermark only.
+CREATE TABLE IF NOT EXISTS playtime_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS playtime_totals (
+    user_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    game_id TEXT NOT NULL,
+    total_seconds INTEGER NOT NULL DEFAULT 0 CHECK(total_seconds >= 0),
+    last_report_ms INTEGER NOT NULL,
+    last_report_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, game_id)
+);

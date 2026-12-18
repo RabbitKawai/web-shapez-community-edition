@@ -284,7 +284,7 @@ export class MainMenuState extends GameState {
 
         buttonContainer.appendChild(outerDiv);
 
-        if (location.origin === "https://shapez.anaxi.workers.dev") {
+        if (["https://shapez.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"].includes(location.origin)) {
             this.trackClicks(
                 makeButton(buttonContainer, ["styledButton"], "Anaxi Cloud Save"),
                 () => openCloudSaves(this)

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "./worker.js";
+import { proxy } from "./gateway.js";
 
 class D1 {
     constructor() {
@@ -100,6 +101,56 @@ test("OAuth handoff, authorization and immutable D1 backups", async t => {
     assert.equal((await post("/auth/poll", {proof:cancelProof})).status, 400);
     const first = await signIn("account-one"), second = await signIn("account-two");
     const auth = token => ({ Origin: origin, Authorization: "Bearer " + token });
+    const play = "/v1/games/shapez-ce/playtime";
+    const reportId=crypto.randomUUID();
+    assert.deepEqual(await (await request("/v1/playtime",{headers:auth(first)})).json(),{enabled:false,games:[]});
+    assert.equal((await post(play,{seconds:60,reportId},auth(first))).status,403);
+    assert.equal((await post("/v1/playtime/preference",{enabled:true},auth(first))).status,200);
+    assert.equal((await post(play,{seconds:61,reportId},auth(first))).status,400);
+    assert.equal((await post(play,{seconds:60,reportId},{...auth(first),Origin:hub})).status,403);
+    assert.equal((await post(play,{seconds:60,reportId},auth(first))).status,200);
+    assert.equal((await post(play,{seconds:60,reportId},auth(first))).status,200);
+    assert.equal((await (await request("/v1/playtime",{headers:auth(first)})).json()).games[0].seconds,60);
+    DB.db.prepare("UPDATE playtime_totals SET last_report_ms=?").run(Date.now()-30000);
+    assert.equal((await post(play,{seconds:60,reportId:crypto.randomUUID()},auth(first))).status,200);
+    assert.equal((await (await request("/v1/playtime",{headers:auth(first)})).json()).games[0].seconds,90);
+    assert.equal((await (await request("/v1/playtime",{headers:auth(second)})).json()).games.length,0);
+    assert.equal((await post("/v1/playtime/preference",{enabled:false},auth(first))).status,200);
+    assert.equal((await post(play,{seconds:60,reportId:crypto.randomUUID()},auth(first))).status,403);
+    assert.equal((await (await request("/v1/playtime",{headers:auth(first)})).json()).games[0].seconds,90);
+    assert.deepEqual(await (await request("/v1/playtime",{method:"DELETE",headers:auth(first)})).json(),{enabled:false,games:[]});
+
+    const gatewayEnv={API:{fetch:req=>worker.fetch(req,env)}};
+    const gw=(p,opts={})=>proxy(new Request(hub+"/api"+p,opts),gatewayEnv);
+    const header={"X-Anaxi-Request":"1",Origin:hub};
+    assert.equal((await gw("/auth/session")).status,403);
+    assert.equal((await gw("/auth/session",{headers:header})).status,401);
+    const proof=nonce(), proofHash=await sha(proof);
+    googleSubject="gateway-account";
+    const start=await request("/auth/start?origin="+encodeURIComponent(hub)+"&proof="+proofHash);
+    const gs=new URL(start.headers.get("Location")).searchParams.get("state");
+    const complete=await request("/auth/callback?state="+gs+"&code=mock",{headers:{Cookie:start.headers.get("Set-Cookie").split(";")[0]}});
+    assert.equal(complete.status,200);
+    const poll=await gw("/auth/poll",{method:"POST",headers:{...header,"Content-Type":"application/json"},body:JSON.stringify({proof})});
+    assert.equal(poll.status,200);
+    const sessionCookie=poll.headers.get("Set-Cookie");
+    assert.match(sessionCookie,/HttpOnly; SameSite=Strict; Max-Age=/);
+    assert.match(sessionCookie,/Secure/);
+    const info=await poll.json();
+    assert.equal(info.token,undefined);
+    assert.ok(info.sessionTag);
+    const cookie=sessionCookie.split(";")[0];
+    const restored=await gw("/auth/session",{headers:{...header,Cookie:cookie}});
+    assert.equal(restored.status,200);
+    assert.equal((await restored.json()).sessionTag,info.sessionTag);
+    assert.equal((await gw("/v1/playtime",{headers:{...header,Cookie:cookie,"X-Anaxi-Session":"wrong"}})).status,409);
+    assert.equal((await gw("/v1/playtime",{headers:{...header,Cookie:cookie,"X-Anaxi-Session":info.sessionTag}})).status,200);
+    assert.equal((await gw("/v1/playtime",{method:"DELETE",headers:{...header,Origin:"https://invalid.example",Cookie:cookie,"X-Anaxi-Session":info.sessionTag}})).status,403);
+    const logout=await gw("/auth/logout",{method:"POST",headers:{...header,Cookie:cookie,"X-Anaxi-Session":info.sessionTag}});
+    assert.equal(logout.status,204);
+    assert.match(logout.headers.get("Set-Cookie"),/Max-Age=0/);
+    assert.equal((await gw("/auth/session",{headers:{...header,Cookie:cookie}})).status,401);
+
     const slot = crypto.randomUUID();
     const payload = new Uint8Array(1024 * 1024 + 3);
     for (let i = 0; i < payload.length; i++) payload[i] = i % 251;

@@ -138,6 +138,7 @@ jobs:
           mkdir -p "$worktree/public"
           cp -a "$site/." "$worktree/public/"
           cp "$GITHUB_WORKSPACE/scripts/cloudflare-wrangler.jsonc" "$worktree/wrangler.jsonc"
+          cp "$GITHUB_WORKSPACE/anaxi-api/gateway.js" "$worktree/gateway.js"
           printf '%s\n' "Generated from $GITHUB_SHA by Web port CI. Do not edit this branch directly." > "$worktree/README.md"
           git -C "$worktree" add -A
           if git -C "$worktree" diff --cached --quiet; then
@@ -146,3 +147,56 @@ jobs:
           fi
           git -C "$worktree" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish tested web build $GITHUB_SHA"
           git -C "$worktree" push origin HEAD:refs/heads/cloudflare-deploy
+
+  publish-anaxi-preview-branch:
+    # Isolated Anaxi deployment. Never writes to the production deployment branch.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/anaxi-cloud-save'
+    needs: build-web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: anaxi-preview-deploy-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: shapez-ce-cloudflare
+          path: ${{ runner.temp }}/cloudflare-site
+      - name: Publish tested static assets to Cloudflare deployment branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(git ls-remote origin refs/heads/anaxi-cloud-save | cut -f1)"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "A newer source commit exists; not publishing stale build."
+            exit 0
+          fi
+          site="$RUNNER_TEMP/cloudflare-site"
+          test -s "$site/index.html"
+          worktree="$RUNNER_TEMP/cloudflare-publish"
+          if git ls-remote --exit-code --heads origin anaxi-preview-deploy >/dev/null; then
+            git fetch --depth=1 origin refs/heads/anaxi-preview-deploy
+            git worktree add --detach "$worktree" FETCH_HEAD
+            git -C "$worktree" rm -rf --ignore-unmatch .
+          else
+            git worktree add --detach "$worktree" HEAD
+            git -C "$worktree" switch --orphan anaxi-preview-deploy
+          fi
+          mkdir -p "$worktree/public"
+          cp -a "$site/." "$worktree/public/"
+          cp "$GITHUB_WORKSPACE/scripts/anaxi-preview-wrangler.jsonc" "$worktree/wrangler.jsonc"
+          cp "$GITHUB_WORKSPACE/anaxi-api/gateway.js" "$worktree/gateway.js"
+          printf '%s\n' "Generated from $GITHUB_SHA by Web port CI. Do not edit this branch directly." > "$worktree/README.md"
+          git -C "$worktree" add -A
+          if git -C "$worktree" diff --cached --quiet; then
+            echo "Static site unchanged."
+            exit 0
+          fi
+          git -C "$worktree" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish tested web build $GITHUB_SHA"
+          git -C "$worktree" push origin HEAD:refs/heads/anaxi-preview-deploy

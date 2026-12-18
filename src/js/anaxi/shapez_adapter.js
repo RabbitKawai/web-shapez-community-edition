@@ -90,6 +90,19 @@ export function openCloudSaves(state) {
                 await cloud.signOut();
                 await render();
             });
+            try {
+                const playtime = await cloud.getPlaytime();
+                const seconds = playtime.games.find(g => g.gameId === GAME)?.seconds || 0;
+                const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
+                const time = document.createElement("p");
+                time.textContent = "Playtime: " + hours + "h " + minutes + "m " + (seconds % 60) + "s";
+                controls.appendChild(time);
+                button(playtime.enabled ? "Turn playtime tracking off" : "Turn playtime tracking on", async () => {
+                    if (!playtime.enabled && !window.confirm("Record active game time to your Anaxi account? You can turn this off or clear your record in the Anaxi hub.")) return;
+                    await cloud.setPlaytimeEnabled(!playtime.enabled);
+                    await render(playtime.enabled ? "Playtime tracking disabled." : "Playtime tracking enabled.");
+                });
+            } catch (_) { /* Cloud backup controls remain available if tracking is unavailable. */ }
             const local = manager.getSavegamesMetaData();
             if (local.length) {
                 const slot = select("Local save", local.map(s => ({
@@ -138,7 +151,10 @@ export function openCloudSaves(state) {
         button("Close", () => dialog.close());
     }
     dialog.showModal();
-    run(() => render());
+    run(async () => {
+        try { await cloud.restoreSession(); } catch (error) { await render(String(error)); return; }
+        await render();
+    });
 }
 
 // A restore never uses the manager's automatic prune path. Persist only a new file,
