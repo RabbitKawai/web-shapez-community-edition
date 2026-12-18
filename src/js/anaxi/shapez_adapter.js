@@ -62,7 +62,11 @@ export function openCloudSaves(state) {
         try {
             await action();
         } catch (error) {
-            status.textContent = error instanceof Error ? error.message : String(error);
+            const message = error instanceof Error ? error.message : String(error);
+            // Never retry a write after the session changes. Offer reconnection
+            // immediately and let the player explicitly choose their next action.
+            if (!cloud.isSignedIn()) await render(message);
+            else status.textContent = message;
         } finally {
             busy = false;
             for (const control of controls.querySelectorAll("button,select")) control.disabled = false;
@@ -102,7 +106,10 @@ export function openCloudSaves(state) {
                     await cloud.setPlaytimeEnabled(!playtime.enabled);
                     await render(playtime.enabled ? "Playtime tracking disabled." : "Playtime tracking enabled.");
                 });
-            } catch (_) { /* Cloud backup controls remain available if tracking is unavailable. */ }
+            } catch (error) {
+                if (!cloud.isSignedIn()) return render(error instanceof Error ? error.message : String(error));
+                // Cloud backup controls remain available if tracking is unavailable.
+            }
             const local = manager.getSavegamesMetaData();
             if (local.length) {
                 const slot = select("Local save", local.map(s => ({
@@ -145,7 +152,9 @@ export function openCloudSaves(state) {
                     });
                 }
             } catch (error) {
-                status.textContent = error instanceof Error ? error.message : String(error);
+                const message = error instanceof Error ? error.message : String(error);
+                if (!cloud.isSignedIn()) return render(message);
+                status.textContent = message;
             }
         }
         button("Close", () => dialog.close());

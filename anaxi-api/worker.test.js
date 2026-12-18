@@ -1,42 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { D1 } from "./test_d1.js";
 import worker from "./worker.js";
 import { proxy } from "./gateway.js";
 
-class D1 {
-    constructor() {
-        this.db = new DatabaseSync(":memory:");
-        this.db.exec("PRAGMA foreign_keys=ON;");
-        this.db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
-    }
-    prepare(sql) {
-        const db = this.db;
-        let values = [];
-        const normalize = row => row && Object.fromEntries(Object.entries(row).map(([key,value]) =>
-            [key, value instanceof Uint8Array ? Array.from(value) : value]));
-        const statement = {
-            bind(...args) { values = args.map(v => v instanceof ArrayBuffer ? new Uint8Array(v) : v); return statement; },
-            async first() { return normalize(db.prepare(sql).get(...values)) || null; },
-            async all() { return { success: true, results: db.prepare(sql).all(...values).map(normalize) }; },
-            async run() { return { success: true, meta: { changes: db.prepare(sql).run(...values).changes } }; }
-        };
-        return statement;
-    }
-    async batch(statements) {
-        this.db.exec("BEGIN");
-        try {
-            const results = [];
-            for (const statement of statements) results.push(await statement.run());
-            this.db.exec("COMMIT");
-            return results;
-        } catch (error) {
-            this.db.exec("ROLLBACK");
-            throw error;
-        }
-    }
-}
 
 const origin = "https://shapez.anaxi.workers.dev";
 const hub = "https://anaxi.anaxi.workers.dev";
@@ -241,4 +208,33 @@ test("OAuth handoff, authorization and immutable D1 backups", async t => {
     assert.equal((await request("/auth/logout", { method:"POST", headers:auth(first) })).status, 204);
     assert.equal((await request(route, { headers:auth(first) })).status, 401);
     DB.db.close();
+});
+
+
+test("expired hub sessions reject linked saves, playtime and pending handoffs", async () => {
+    const DB = new D1();
+    try {
+        const user=crypto.randomUUID(), root=nonce(), child=nonce(), pending=nonce();
+        const rootHash=await sha(root), childHash=await sha(child);
+        const preview="https://shapez-anaxi-preview.anaxi.workers.dev";
+        DB.db.prepare("INSERT INTO accounts VALUES (?,?,?)").run(user,"test-expired-hub",Date.now());
+        DB.db.prepare("INSERT INTO sessions VALUES (?,?,?)").run(rootHash,user,Date.now()+60000);
+        DB.db.prepare("INSERT INTO linked_sessions VALUES (?,?,?)").run(childHash,rootHash,preview);
+        DB.db.prepare("INSERT INTO link_handoffs VALUES (?,?,?,?)").run(await sha(pending),rootHash,preview,Date.now()+60000);
+        const env={API:{fetch:req=>worker.fetch(req,{DB})}};
+        const tokenHeaders={"X-Anaxi-Request":"1",Origin:preview,Cookie:"__Host-anaxi-session="+child,"X-Anaxi-Session":childHash.slice(0,32)};
+        const game=(p,options={})=>proxy(new Request(preview+"/api"+p,{...options,headers:{...tokenHeaders,...options.headers}}),env);
+        assert.equal((await game("/auth/session")).status,200);
+        DB.db.prepare("UPDATE sessions SET expires_at=? WHERE token_hash=?").run(Date.now()-1,rootHash);
+        const expired=await game("/auth/session");
+        assert.equal(expired.status,401);
+        assert.match(expired.headers.get("Set-Cookie"),/Max-Age=0/);
+        assert.equal((await game(route)).status,401);
+        assert.equal((await game(route,{method:"POST",headers:{"Content-Type":"application/x-msgpack","X-Anaxi-Slot":crypto.randomUUID()},body:new Uint8Array([1,2,3])})).status,401);
+        assert.equal((await game("/v1/games/shapez-ce/playtime",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({seconds:20,reportId:crypto.randomUUID()})})).status,401);
+        const claim=await game("/auth/poll",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({proof:pending})});
+        assert.equal(claim.status,401);
+        assert.equal(DB.db.prepare("SELECT COUNT(*) AS n FROM backups").get().n,0);
+        assert.equal(DB.db.prepare("SELECT COUNT(*) AS n FROM playtime_totals").get().n,0);
+    } finally { DB.db.close(); }
 });

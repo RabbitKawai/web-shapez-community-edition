@@ -5,16 +5,26 @@ import * as api from "./client";
 export function startPlaytime(gameId, isActive) {
     if (!api.isAnaxiOrigin()) return () => {};
     let stopped=false, timer=null, activeBefore=false, last=performance.now(), pending=0, sending=false;
+    let trackingKey = null;
+    function syncTrackingKey() {
+        const next = api.getPlaytimeTrackingKey();
+        if (next !== trackingKey) {
+            pending = 0;
+            activeBefore = false;
+            trackingKey = next;
+        }
+        return trackingKey !== null;
+    }
     function sample() {
         const now=performance.now(), delta=now-last;
         last=now;
-        const active=api.canTrackPlaytime() && document.visibilityState==="visible" && isActive();
+        const active=syncTrackingKey() && document.visibilityState==="visible" && isActive();
         if(active && activeBefore && delta>=0 && delta<=2000) pending+=delta/1000;
         activeBefore=active;
         if(pending>=60) flush();
     }
     function flush() {
-        if(sending || !api.canTrackPlaytime()) return;
+        if(!syncTrackingKey() || sending) return;
         const seconds=Math.min(60,Math.floor(pending));
         if(seconds<1) return;
         pending-=seconds;

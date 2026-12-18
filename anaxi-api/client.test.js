@@ -49,3 +49,45 @@ test("game account connection uses only trusted hub messages and polls after app
         assert.equal(receive,null);
     }finally{globalThis.window=savedWindow;globalThis.location=savedLocation;}
 });
+
+test("storage quota conflict preserves the active login; session conflict invalidates it",async t=>{
+    const saved=globalThis.location; globalThis.location={origin:"https://shapez-anaxi-preview.anaxi.workers.dev"};
+    try{
+        const code=readFileSync(new URL("../src/js/anaxi/client.js",import.meta.url),"utf8");
+        const client=await import("data:text/javascript;base64,"+Buffer.from(code+"\n// quota test").toString("base64"));
+        let status=409,error="backup_quota_exceeded";
+        t.mock.method(globalThis,"fetch",async(path)=>{
+            if(path==="/api/auth/session")return Response.json({expiresAt:Date.now()+100000,sessionTag:"a".repeat(32),trackingEnabled:true,linked:true});
+            return Response.json({error},{status});
+        });
+        await client.restoreSession();
+        await assert.rejects(client.uploadBackup("shapez-ce",crypto.randomUUID(),new Uint8Array([1])), /409/);
+        assert.equal(client.isSignedIn(),true,"quota error must not sign the player out");
+        assert.equal(client.canTrackPlaytime(),true);
+        error="session_changed";
+        await assert.rejects(client.listBackups("shapez-ce"),/409/);
+        assert.equal(client.isSignedIn(),false);
+        assert.equal(client.canTrackPlaytime(),false);
+    }finally{globalThis.location=saved;}
+});
+
+test("late unauthorized response from old session does not erase a newer session",async t=>{
+    const saved=globalThis.location; globalThis.location={origin:"https://shapez-anaxi-preview.anaxi.workers.dev"};
+    try{
+        const code=readFileSync(new URL("../src/js/anaxi/client.js",import.meta.url),"utf8");
+        const client=await import("data:text/javascript;base64,"+Buffer.from(code+"\n// stale response test").toString("base64"));
+        let tag="a".repeat(32),rejectOld;
+        t.mock.method(globalThis,"fetch",async(path)=>{
+            if(path==="/api/auth/session")return Response.json({expiresAt:Date.now()+100000,sessionTag:tag,trackingEnabled:true,linked:true});
+            return new Promise(resolve=>{rejectOld=()=>resolve(Response.json({error:"sign_in_required"},{status:401}));});
+        });
+        await client.restoreSession();
+        const old=client.listBackups("shapez-ce");
+        tag="b".repeat(32);
+        await client.restoreSession();
+        rejectOld();
+        await assert.rejects(old);
+        assert.equal(client.isSignedIn(),true);
+        assert.equal(client.canTrackPlaytime(),true);
+    }finally{globalThis.location=saved;}
+});

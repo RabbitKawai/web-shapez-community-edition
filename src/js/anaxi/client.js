@@ -5,8 +5,21 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ORIGINS = new Set(["https://anaxi.anaxi.workers.dev", "https://shapez.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"]);
 let session = null;
 let trackingEnabled = false;
+let trackingGeneration = 0;
+// A new generation invalidates all unsent playtime accumulated under an old
+// session or consent setting, even if both changes happen between samples.
+function updateSession(next, enabled = false) {
+    const nextEnabled = Boolean(next && enabled);
+    if (session?.tag !== next?.tag || trackingEnabled !== nextEnabled) trackingGeneration++;
+    session = next;
+    trackingEnabled = nextEnabled;
+}
+function updateTracking(enabled) {
+    updateSession(session, enabled);
+}
 export const isAnaxiOrigin = () => ORIGINS.has(location.origin);
 export const canTrackPlaytime = () => isSignedIn() && trackingEnabled;
+export const getPlaytimeTrackingKey = () => canTrackPlaytime() ? trackingGeneration : null;
 async function gateway(path, options = {}) {
     if (!isAnaxiOrigin()) throw new Error("Anaxi is unavailable on this origin.");
     return fetch("/api" + path, {
@@ -17,13 +30,15 @@ async function gateway(path, options = {}) {
 }
 export async function restoreSession() {
     if (!isAnaxiOrigin()) return false;
+    const generation = trackingGeneration;
     const response = await gateway("/auth/session");
-    if (response.status === 401) { session = null; trackingEnabled = false; return false; }
+    if (generation !== trackingGeneration) return isSignedIn();
+    if (response.status === 401) { updateSession(null); return false; }
     if (!response.ok) throw new Error("Anaxi API error (" + response.status + ").");
     const info = await response.json();
-    if (!Number.isFinite(info.expiresAt) || info.expiresAt <= Date.now() || !/^[a-f0-9]{32}$/.test(info.sessionTag || "")) { session = null; trackingEnabled = false; return false; }
-    session = { expiresAt: info.expiresAt, tag: info.sessionTag };
-    trackingEnabled = info.trackingEnabled === true;
+    if (generation !== trackingGeneration) return isSignedIn();
+    if (!Number.isFinite(info.expiresAt) || info.expiresAt <= Date.now() || !/^[a-f0-9]{32}$/.test(info.sessionTag || "")) { updateSession(null); return false; }
+    updateSession({ expiresAt: info.expiresAt, tag: info.sessionTag }, info.trackingEnabled === true);
     return true;
 }
 
@@ -64,8 +79,8 @@ async function googleSignIn(signal) {
             if (!msg || !Number.isFinite(msg.expiresAt) || msg.expiresAt <= Date.now()) {
                 throw new Error("Sign-in failed.");
             }
-            session = { expiresAt: msg.expiresAt, tag: msg.sessionTag };
-            await restoreSession();
+            updateSession({ expiresAt: msg.expiresAt, tag: msg.sessionTag });
+            if (!await restoreSession()) throw new Error("Anaxi session expired. Try again.");
             return;
         }
         throw new Error(signal && signal.aborted ? "Sign-in canceled." : "Sign-in timed out.");
@@ -114,7 +129,7 @@ async function connectToHub(signal) {
             const msg=await response.json();
             if(!msg || !Number.isFinite(msg.expiresAt) || msg.expiresAt<=Date.now() ||
                 !/^[a-f0-9]{32}$/.test(msg.sessionTag||"")) throw new Error("Invalid Anaxi session.");
-            session={expiresAt:msg.expiresAt,tag:msg.sessionTag};
+            updateSession({expiresAt:msg.expiresAt,tag:msg.sessionTag});
             if(!await restoreSession()) throw new Error("Anaxi session expired. Try again.");
             if(signal && signal.aborted) { await signOut(); throw new Error("Account connection canceled."); }
             return;
@@ -132,11 +147,22 @@ export async function authorizeGameConnection(origin, proofHash) {
         body:JSON.stringify({origin,proofHash})})).json();
 }
 
+async function errorCode(response) {
+    try { return (await response.json()).error; } catch (_) { return null; }
+}
 async function request(path, options = {}) {
     if (!isSignedIn()) throw new Error("Sign in to Anaxi first.");
+    const tag = session.tag;
     const response = await gateway(path, options);
-    if (response.status === 401 || response.status === 409) { session = null; trackingEnabled = false; }
-    if (!response.ok) throw new Error("Anaxi API error (" + response.status + ").");
+    if (session?.tag !== tag) throw new Error("Anaxi session changed. Try again.");
+    if (!response.ok) {
+        const code = await errorCode(response);
+        // A storage quota or duplicate link conflict is not an authentication error.
+        if (session?.tag === tag && (response.status === 401 || (response.status === 409 && code === "session_changed")))
+            updateSession(null);
+        if (code === "backup_quota_exceeded") throw new Error("Cloud backup limit reached (409). Remove an old backup before retrying.");
+        throw new Error("Anaxi API error (" + response.status + ").");
+    }
     return response;
 }
 
@@ -145,8 +171,7 @@ export async function signOut() {
         const response = await gateway("/auth/logout", { method: "POST" });
         if (!response.ok && response.status!==401) throw new Error("Sign-out failed (" + response.status + ").");
     } finally {
-        session = null;
-        trackingEnabled = false;
+        updateSession(null);
     }
 }
 
@@ -175,28 +200,32 @@ export async function deleteBackup(gameId, backupId) {
 
 export async function getPlaytime() {
     const result = await (await request("/v1/playtime")).json();
-    trackingEnabled = result.enabled === true;
+    updateTracking(result.enabled === true);
     return result;
 }
 export async function setPlaytimeEnabled(enabled) {
     const result = await (await request("/v1/playtime/preference", {
         method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({enabled})
     })).json();
-    trackingEnabled = result.enabled === true;
+    updateTracking(result.enabled === true);
     return result;
 }
 export async function clearPlaytime() {
     const result=await (await request("/v1/playtime",{method:"DELETE"})).json();
-    trackingEnabled=false;
+    updateTracking(false);
     return result;
 }
 export async function reportPlaytime(gameId, seconds, reportId) {
     if (!canTrackPlaytime()) return;
+    const tag = session.tag, generation = trackingGeneration;
     const response=await gateway("/v1/games/"+encodeURIComponent(gameId)+"/playtime", {
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({seconds,reportId}), keepalive:true
     });
-    if(response.status===401 || response.status===409) { session=null; trackingEnabled=false; }
-    if(response.status===403) trackingEnabled=false;
-    if(!response.ok) throw new Error("Playtime report failed ("+response.status+").");
+    if(!response.ok) {
+        const code = await errorCode(response);
+        if(session?.tag===tag && (response.status===401 || (response.status===409 && code==="session_changed"))) updateSession(null);
+        else if(generation===trackingGeneration && response.status===403) updateTracking(false);
+        throw new Error("Playtime report failed ("+response.status+").");
+    }
 }
