@@ -84,8 +84,11 @@ async function saveHashes(page) {
                 return;
             }
             const pathname=url.pathname.startsWith("/shapez/")?url.pathname.slice("/shapez".length):url.pathname;
-            const response=await route.fetch({url:local+pathname+url.search});
-            await route.fulfill({response});
+            // Serve the build from loopback without allowing the HTTPS request
+            // to reach the real preview. route.fetch URL overrides are restricted
+            // to the same protocol, so Node performs the local HTTP read instead.
+            const response=await fetch(local+pathname+url.search);
+            await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
         });
         const page=await ctx.newPage();
         page.on("pageerror",e=>errors.push(String(e)));
