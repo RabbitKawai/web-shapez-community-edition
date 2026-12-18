@@ -23,7 +23,7 @@ async function sessionTag(token) {
     return Array.from(bytes.slice(0,16), v=>v.toString(16).padStart(2,"0")).join("");
 }
 function permitted(path, method) {
-    if(path==="/auth/poll" || path==="/auth/logout" || path==="/v1/playtime/preference") return method==="POST";
+    if(path==="/auth/poll" || path==="/auth/link" || path==="/auth/logout" || path==="/v1/playtime/preference") return method==="POST";
     if(path==="/auth/session") return method==="GET";
     if(path==="/v1/playtime") return method==="GET" || method==="DELETE";
     if(/^\/v1\/games\/[a-z0-9-]+\/playtime$/.test(path)) return method==="POST";
@@ -33,7 +33,7 @@ function permitted(path, method) {
 }
 export async function proxy(request, env) {
     const url=new URL(request.url), origin=url.origin, path=url.pathname.slice(4);
-    if (!HOSTS.has(origin) || !permitted(path,request.method) || url.search) return json({error:"route_not_allowed"},404);
+    if (!HOSTS.has(origin) || !permitted(path,request.method) || url.search || (path==="/auth/link" && origin!=="https://anaxi.anaxi.workers.dev")) return json({error:"route_not_allowed"},404);
     // Mandatory non-simple header prevents cross-origin form/CSRF requests even in browsers
     // that do not implement Fetch Metadata. Never grant CORS from this gateway.
     if(request.headers.get("X-Anaxi-Request")!=="1" ||
