@@ -1,5 +1,6 @@
 // Anaxi browser client. Session credentials live in a first-party HttpOnly cookie.
 const API = "https://anaxi-api.anaxi.workers.dev";
+export const HUB = "https://anaxi.anaxi.workers.dev";
 const MAX_BYTES = 8 * 1024 * 1024;
 const ORIGINS = new Set(["https://anaxi.anaxi.workers.dev", "https://shapez.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"]);
 let session = null;
@@ -32,6 +33,11 @@ export function isSignedIn() {
 
 export async function signIn(signal) {
     if (isSignedIn()) return;
+    if (location.origin !== HUB) return connectToHub(signal);
+    return googleSignIn(signal);
+}
+
+async function googleSignIn(signal) {
     const popup = window.open("about:blank", "_blank", "popup,width=520,height=680");
     if (!popup) throw new Error("Allow the login popup and try again.");
     const hex = bytes => Array.from(bytes, v => v.toString(16).padStart(2, "0")).join("");
@@ -66,6 +72,64 @@ export async function signIn(signal) {
     } finally {
         try { popup.close(); } catch (_) {}
     }
+}
+
+// The game opens the real hub and supplies only the SHA-256 challenge over a
+// source- and origin-checked postMessage handshake. No proof or bearer in a URL.
+async function connectToHub(signal) {
+    const popup=window.open("about:blank","_blank","popup,width=520,height=680");
+    if(!popup) throw new Error("Allow the Anaxi popup and try again.");
+    const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+    const proof=hex(crypto.getRandomValues(new Uint8Array(32)));
+    const proofHash=hex(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(proof))));
+    let approved=false, denied=false;
+    const receive=event=>{
+        if(event.origin!==HUB || event.source!==popup || !event.data) return;
+        if(event.data.type==="anaxi-connect-ready") {
+            popup.postMessage({type:"anaxi-connect-request",proofHash},HUB);
+        } else if(event.data.type==="anaxi-connect-approved" && event.data.proofHash===proofHash) {
+            approved=true;
+        } else if(event.data.type==="anaxi-connect-denied" && event.data.proofHash===proofHash) {
+            denied=true;
+        }
+    };
+    window.addEventListener("message",receive);
+    try {
+        popup.location.replace(HUB+"/connect");
+        const deadline=Date.now()+300000;
+        while(!approved && !denied && Date.now()<deadline && !(signal && signal.aborted)) {
+            if(popup.closed) throw new Error("Account connection window closed.");
+            await new Promise(resolve=>setTimeout(resolve,250));
+        }
+        if(denied || (signal && signal.aborted)) throw new Error("Account connection canceled.");
+        if(!approved) throw new Error("Anaxi account connection timed out.");
+        // No network polling before the user approves in the trusted hub window.
+        const claimDeadline=Math.min(deadline,Date.now()+15000);
+        while(Date.now()<claimDeadline && !(signal && signal.aborted)) {
+            const response=await gateway("/auth/poll",{method:"POST",
+                signal:AbortSignal.timeout(10000),headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({proof})});
+            if(response.status===202){await new Promise(resolve=>setTimeout(resolve,1000));continue;}
+            if(!response.ok) throw new Error("Anaxi account connection failed ("+response.status+").");
+            const msg=await response.json();
+            if(!msg || !Number.isFinite(msg.expiresAt) || msg.expiresAt<=Date.now() ||
+                !/^[a-f0-9]{32}$/.test(msg.sessionTag||"")) throw new Error("Invalid Anaxi session.");
+            session={expiresAt:msg.expiresAt,tag:msg.sessionTag};
+            if(!await restoreSession()) throw new Error("Anaxi session expired. Try again.");
+            if(signal && signal.aborted) { await signOut(); throw new Error("Account connection canceled."); }
+            return;
+        }
+        throw new Error(signal && signal.aborted?"Account connection canceled.":"Anaxi account connection timed out.");
+    } finally {
+        window.removeEventListener("message",receive);
+        try{popup.close();}catch(_){}
+    }
+}
+
+export async function authorizeGameConnection(origin, proofHash) {
+    if(location.origin!==HUB) throw new Error("Use the Anaxi hub to connect a game.");
+    return (await request("/auth/link",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({origin,proofHash})})).json();
 }
 
 async function request(path, options = {}) {

@@ -61,3 +61,20 @@ CREATE TABLE IF NOT EXISTS playtime_totals (
     last_report_id TEXT NOT NULL,
     PRIMARY KEY (user_id, game_id)
 );
+
+-- Origin-bound delegated game session, revoked when the hub root session ends.
+CREATE TABLE IF NOT EXISTS linked_sessions (
+    token_hash TEXT PRIMARY KEY,
+    root_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    origin TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS linked_sessions_root_origin ON linked_sessions(root_hash, origin);
+
+-- One-time proof-bound connection authorized by the hub, not a Google token.
+CREATE TABLE IF NOT EXISTS link_handoffs (
+    proof_hash TEXT PRIMARY KEY,
+    root_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    origin TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS link_handoffs_expiry ON link_handoffs(expires_at);

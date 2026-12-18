@@ -73,10 +73,10 @@ export function openCloudSaves(state) {
         controls.replaceChildren();
         status.textContent = message || (cloud.isSignedIn() ? "Signed in. Backups are opt-in." : "Local saves are unchanged.");
         if (!cloud.isSignedIn()) {
-            button("Sign in with Google", async () => {
+            button("Connect Anaxi account", async () => {
                 loginAbort = new AbortController();
                 cancelLogin.hidden = false;
-                status.textContent = "Complete Google sign-in in the new window.";
+                status.textContent = "Approve this game in the Anaxi hub window.";
                 try {
                     await cloud.signIn(loginAbort.signal);
                     await render();

@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Anaxi API regression tests
-        run: node --test anaxi-api/worker.test.js
+        run: node --test anaxi-api/*.test.js
       - name: Rendering regression tests
         run: node scripts/rendering-regression.cjs
       - name: Build web edition

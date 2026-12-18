@@ -2,6 +2,7 @@
 // Only the approved game origin may use this API. No Google tokens are retained.
 const API = "https://anaxi-api.anaxi.workers.dev";
 const ORIGINS = new Set(["https://shapez.anaxi.workers.dev", "https://anaxi.anaxi.workers.dev", "https://shapez-anaxi-preview.anaxi.workers.dev"]);
+const HUB_ORIGIN = "https://anaxi.anaxi.workers.dev";
 const PLAY_ORIGINS = new Map([["https://shapez.anaxi.workers.dev", "shapez-ce"], ["https://shapez-anaxi-preview.anaxi.workers.dev", "shapez-ce"]]);
 const MAX = 8 * 1024 * 1024;
 const LIMIT = 30;
@@ -110,6 +111,22 @@ async function pollLogin(request, env, origin) {
     } catch (_) { return fail(400, "invalid_login_proof"); }
     if (!body || typeof body.proof !== "string" || !TOKEN.test(body.proof)) return fail(400, "invalid_login_proof");
     const key = await hash(body.proof), now = Date.now();
+    if (PLAY_ORIGINS.has(origin)) {
+        const link = await env.DB.prepare("DELETE FROM link_handoffs WHERE proof_hash = ? AND origin = ? AND expires_at > ? RETURNING root_hash")
+            .bind(key, origin, now).first();
+        if (link) {
+            const token = random(), tokenHash = await hash(token);
+            const inserted = await env.DB.prepare(`INSERT INTO linked_sessions(token_hash, root_hash, origin)
+                SELECT ?, token_hash, ? FROM sessions WHERE token_hash = ? AND expires_at > ?
+                ON CONFLICT(root_hash, origin) DO UPDATE SET token_hash = excluded.token_hash
+                RETURNING token_hash`).bind(tokenHash, origin, link.root_hash, now).first();
+            if (!inserted) return fail(401, "hub_session_expired");
+            const parent = await env.DB.prepare("SELECT expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?")
+                .bind(link.root_hash, now).first();
+            if (!parent) return fail(401, "hub_session_expired");
+            return json({ token, expiresAt: parent.expires_at });
+        }
+    }
     const completed = await env.DB.prepare("DELETE FROM auth_handoffs WHERE proof_hash = ? AND origin = ? AND expires_at > ? AND (user_id IS NOT NULL OR canceled = 1) RETURNING user_id, canceled")
         .bind(key, origin, now).first();
     if (!completed) return json({ pending: true }, 202);
@@ -121,13 +138,21 @@ async function pollLogin(request, env, origin) {
     ]);
     return json({ token, expiresAt });
 }
-async function authenticate(request, env) {
+async function authenticate(request, env, origin) {
     const bearer = request.headers.get("Authorization") || "";
     if (!bearer.startsWith("Bearer ") || !TOKEN.test(bearer.slice(7))) return null;
     const tokenHash = await hash(bearer.slice(7));
-    const session = await env.DB.prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?")
-        .bind(tokenHash, Date.now()).first();
-    return session && { id: session.user_id, tokenHash, expiresAt: session.expires_at };
+    const now = Date.now();
+    // Single indexed lookup across root and delegated sessions; linked sessions are
+    // accepted only on their intended game origin and inherit root expiry/revocation.
+    const session = await env.DB.prepare(`SELECT user_id, expires_at, 0 AS linked FROM sessions
+        WHERE token_hash = ? AND expires_at > ?
+        UNION ALL
+        SELECT s.user_id, s.expires_at, 1 AS linked FROM linked_sessions l
+        JOIN sessions s ON s.token_hash = l.root_hash
+        WHERE l.token_hash = ? AND l.origin = ? AND s.expires_at > ?`)
+        .bind(tokenHash, now, tokenHash, origin, now).first();
+    return session && { id: session.user_id, tokenHash, expiresAt: session.expires_at, linked: Boolean(session.linked) };
 }
 async function boundedBody(request, max = MAX) {
     if (!request.body) return null;
@@ -295,6 +320,21 @@ async function playtimeRoutes(request, env, user, path, origin) {
     if (!pref || !pref.enabled) return fail(403, "tracking_disabled");
     return json({ duplicate: true });
 }
+async function authorizeLink(request, env, user, sourceOrigin) {
+    if (sourceOrigin !== HUB_ORIGIN || user.linked) return fail(403, "hub_session_required");
+    const data = await parseSmallJson(request);
+    if (!data || !PLAY_ORIGINS.has(data.origin) || typeof data.proofHash !== "string" || !TOKEN.test(data.proofHash))
+        return fail(400, "invalid_link_request");
+    const now = Date.now(), expires = Math.min(now + 120000, user.expiresAt);
+    await env.DB.prepare("DELETE FROM link_handoffs WHERE expires_at < ?").bind(now).run();
+    // A game can claim this one-time authorization with the private random proof;
+    // linking never extends the hub session or exposes its bearer.
+    const link = await env.DB.prepare(`INSERT INTO link_handoffs(proof_hash, root_hash, origin, expires_at)
+        SELECT ?, token_hash, ?, ? FROM sessions WHERE token_hash = ? AND expires_at > ?
+        ON CONFLICT(proof_hash) DO NOTHING RETURNING expires_at`)
+        .bind(data.proofHash, data.origin, expires, user.tokenHash, now).first();
+    return link ? json({ linked: true }, 201) : fail(409, "link_already_used_or_expired");
+}
 export default {
     async fetch(request, env) {
         const url = new URL(request.url), origin = request.headers.get("Origin");
@@ -309,15 +349,16 @@ export default {
             if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }), origin);
             if (!env.DB) return cors(fail(503, "database_not_configured"), origin);
             if (url.pathname === "/auth/poll" && request.method === "POST") return cors(await pollLogin(request, env, origin), origin);
-            const user = await authenticate(request, env);
+            const user = await authenticate(request, env, origin);
             if (!user) return cors(fail(401, "sign_in_required"), origin);
+            if (url.pathname === "/auth/link" && request.method === "POST") return cors(await authorizeLink(request, env, user, origin), origin);
             if (url.pathname === "/auth/logout" && request.method === "POST") {
-                await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(user.tokenHash).run();
+                await env.DB.prepare(user.linked ? "DELETE FROM linked_sessions WHERE token_hash = ?" : "DELETE FROM sessions WHERE token_hash = ?").bind(user.tokenHash).run();
                 return cors(new Response(null, { status: 204, headers: noStore }), origin);
             }
             if (url.pathname === "/auth/session" && request.method === "GET") {
                 const preference = await env.DB.prepare("SELECT enabled FROM playtime_preferences WHERE user_id = ?").bind(user.id).first();
-                return cors(json({ expiresAt: user.expiresAt, trackingEnabled: Boolean(preference && preference.enabled) }), origin);
+                return cors(json({ expiresAt: user.expiresAt, trackingEnabled: Boolean(preference && preference.enabled), linked: user.linked }), origin);
             }
             if (url.pathname.startsWith("/v1/playtime") || url.pathname.endsWith("/playtime")) return cors(await playtimeRoutes(request, env, user, url.pathname, origin), origin);
             const match = /^\/v1\/games\/([a-z0-9-]+)\/backups(?:\/([a-f0-9-]+))?$/.exec(url.pathname);
