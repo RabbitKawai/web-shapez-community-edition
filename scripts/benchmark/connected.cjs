@@ -36,15 +36,21 @@ async function serveBuild() {
 }
 
 const profile = process.env.CONNECTED_PROFILE === "1";
+const visibility = process.env.CONNECTED_VISIBILITY === "1";
 const cycles = Number(process.env.CONNECTED_CYCLES || 0);
 assert(Number.isInteger(cycles) && cycles >= 0 && cycles <= 50 && !(cycles && profile));
-const out = "benchmark-results/connected-" + (profile ? "profile" : cycles ? "cycles" : seconds);
+assert(!visibility || (!profile && !cycles));
+const out = "benchmark-results/connected-" + (profile ? "profile" : cycles ? "cycles" : visibility ? "visibility" : seconds);
 (async () => {
     const server = await serveBuild();
     server.unref();
-    const browser = await chromium.launch();
+    const browser = await chromium.launch(visibility ? {
+        headless: false,
+        ignoreDefaultArgs: ["--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows"],
+    } : {});
     const errors = [];
-    const report = { browser: browser.version(), seconds, samples: [], errors };
+    const report = { browser: browser.version(), ...(visibility ? { visibility } : { seconds }), samples: [], errors };
     try {
         await fs.mkdir("benchmark-results", { recursive: true });
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
@@ -126,14 +132,56 @@ const out = "benchmark-results/connected-" + (profile ? "profile" : cycles ? "cy
             }
             await fs.writeFile(out + ".json", JSON.stringify(report, null, 2));
         };
-        const interval = seconds >= 120 ? 30 : 10;
-        for (let time = interval; time <= seconds; time += interval) {
-            await page.waitForTimeout(Math.max(0, began + time * 1000 - performance.now()));
+        if (visibility) {
+            const cdp = await context.newCDPSession(page);
+            await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            await page.evaluate(() => {
+                window.__visibilityEvents = [];
+                document.addEventListener("visibilitychange", () => window.__visibilityEvents.push(document.hidden));
+            });
+            const other = await context.newPage();
+            const otherCdp = await context.newCDPSession(other);
+            await otherCdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+            const switchTo = async (target, hidden) => {
+                await target.bringToFront();
+                await page.waitForFunction(expected => document.hidden === expected, hidden,
+                    { polling: 100, timeout: 10000 });
+            };
+            await switchTo(page, false);
+            await page.waitForTimeout(15000);
             await sample();
-        }
-        if (seconds % interval) {
-            await page.waitForTimeout(Math.max(0, began + seconds * 1000 - performance.now()));
+            await switchTo(other, true);
+            await page.waitForTimeout(2000);
             await sample();
+            const before = report.samples.at(-1);
+            // Let the normal 120-second autosave interval elapse in a hidden tab.
+            await page.waitForTimeout(130000);
+            assert.equal(await page.evaluate(() => document.hidden), true);
+            await sample();
+            const hidden = report.samples.at(-1);
+            assert(hidden.saves > before.saves, "Expected an automatic save while hidden");
+            assert(hidden.ticks > before.ticks);
+            assert(hidden.ticks - before.ticks <= (hidden.elapsed - before.elapsed) * 60 + 60,
+                "Background ticks exceeded elapsed time");
+            await switchTo(page, false);
+            await page.waitForTimeout(15000);
+            await sample();
+            const resumed = report.samples.at(-1);
+            assert(resumed.ticks - hidden.ticks <= (resumed.elapsed - hidden.elapsed) * 60 + 60,
+                "Visibility transition double-counted elapsed time");
+            report.visibilityEvents = await page.evaluate(() => window.__visibilityEvents);
+            assert.deepEqual(report.visibilityEvents.slice(-2), [true, false]);
+            await other.close();
+        } else {
+            const interval = seconds >= 120 ? 30 : 10;
+            for (let time = interval; time <= seconds; time += interval) {
+                await page.waitForTimeout(Math.max(0, began + time * 1000 - performance.now()));
+                await sample();
+            }
+            if (seconds % interval) {
+                await page.waitForTimeout(Math.max(0, began + seconds * 1000 - performance.now()));
+                await sample();
+            }
         }
         const last = report.samples.at(-1);
         assert.equal(last.active, last.expected);
