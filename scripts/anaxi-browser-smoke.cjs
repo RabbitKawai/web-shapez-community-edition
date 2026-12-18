@@ -64,6 +64,7 @@ async function saveHashes(page) {
     const account=randomUUID(), errors=[];
     DB.db.prepare("INSERT INTO accounts VALUES (?,?,?)").run(account,"isolated-browser-test",Date.now());
     const browser=await chromium.launch({headless:true});
+    let shuttingDown=false;
     async function device(){
         const ctx=await browser.newContext({locale:"en-US",viewport:{width:1280,height:720},serviceWorkers:"block"});
         const root=randomBytes(32).toString("hex"), token=randomBytes(32).toString("hex");
@@ -71,7 +72,9 @@ async function saveHashes(page) {
         DB.db.prepare("INSERT INTO sessions VALUES (?,?,?)").run(hash(root),account,expires);
         DB.db.prepare("INSERT INTO linked_sessions VALUES (?,?,?)").run(hash(token),hash(root),origin);
         await ctx.addCookies([{name:"__Host-anaxi-session",value:token,url:origin+"/",httpOnly:true,secure:true,sameSite:"Strict",expires:expires/1000}]);
-        await ctx.route("**/*",async route=>{
+        let closing=false;
+        const inFlight=new Set();
+        const handle=async route=>{
             const req=route.request(), url=new URL(req.url());
             // All traffic goes to the build or in-memory API. Do not fall through.
             if(url.origin!==origin){await route.abort();return;}
@@ -89,12 +92,26 @@ async function saveHashes(page) {
             // to the same protocol, so Node performs the local HTTP read instead.
             const response=await fetch(local+pathname+url.search);
             await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+        };
+        // The browser can cancel a streaming audio request while closing. Do
+        // not remove interception while the page is live; wait for started
+        // handlers and suppress only expected teardown-related rejections.
+        await ctx.route("**/*",async route=>{
+            const task=handle(route);
+            inFlight.add(task);
+            try{await task;}catch(error){
+                if(!(closing||shuttingDown))throw error;
+            }finally{inFlight.delete(task);}
         });
         const page=await ctx.newPage();
         page.on("pageerror",e=>errors.push(String(e)));
         await page.goto(origin+"/");
         await page.locator(".playButton").waitFor({state:"visible",timeout});
-        return {ctx,page,rootHash:hash(root)};
+        return {page,rootHash:hash(root),async close(){
+            closing=true;
+            await ctx.close();
+            await Promise.allSettled([...inFlight]);
+        }};
     }
     try {
         const first=await device();
@@ -107,7 +124,7 @@ async function saveHashes(page) {
         await dialog.getByText("Cloud backup created.",{exact:true}).waitFor({state:"visible",timeout});
         assert.equal(DB.db.prepare("SELECT COUNT(*) n FROM backups WHERE user_id=?").get(account).n,1);
         assert.deepEqual(await saveHashes(first.page),original,"upload must not change the source save");
-        await first.ctx.close();
+        await first.close();
 
         const second=await device(); // Different browser storage and linked session, same account.
         assert.deepEqual(await saveHashes(second.page),{});
@@ -141,8 +158,9 @@ async function saveHashes(page) {
         await second.page.locator("dialog").getByRole("button",{name:"Connect Anaxi account",exact:true}).waitFor({state:"visible",timeout});
         assert.deepEqual(errors,[]);
         console.log("PASS: expired hub session blocks cloud writes, preserves local saves, and offers reconnection");
-        await second.ctx.close();
+        await second.close();
     } finally {
+        shuttingDown=true;
         await browser.close();
         DB.db.close();
     }
